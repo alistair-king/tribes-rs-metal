@@ -254,21 +254,10 @@ fn all_buildings_can_be_read() {
     );
 }
 
-/// Pictures of a mission, also saved in `target/pictures` for a person.
+/// Pictures of a mission, also saved in `target` for a person.
 fn shoot(viewer: &mut impl crate::draw::Game, name: &str) -> crate::draw::Picture {
-    let feed = viewer.frame(0., [960., 600.]);
-    // The next picture needs everything again.
-    let new = feed.take_new();
-    feed.put_back(new.clone());
-    let picture = tribes_mac::picture(feed, 960, 600).unwrap();
-    feed.put_back(new);
-    let mut file = b"P6 960 600 255\n".to_vec();
-    let pixels = picture.pixels.as_chunks::<4>().0;
-    file.extend(pixels.iter().flat_map(|[r, g, b, _]| [*r, *g, *b]));
-    let folder = std::path::Path::new(crate::ROOT).join("target/pictures");
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join(format!("first-{name}.ppm")), file).unwrap();
-    picture
+    let feed = viewer.frame(0., crate::shoot::SIZE.map(|n| n as f32));
+    crate::shoot::shoot(feed, &format!("first-{name}"))
 }
 fn view(mission: &str) -> viewer::Viewer {
     viewer::Viewer::open(&installed(), &nobody(), mission).unwrap()

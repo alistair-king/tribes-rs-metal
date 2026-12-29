@@ -4,11 +4,12 @@ const MEGABYTE = 1e6;
 export const size = (bytes) =>
   bytes < MEGABYTE / 10 ? `${Math.ceil(bytes / 1000)} KB` : `${(bytes / MEGABYTE).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
 
-const TITLES = { recording: "Recordings", maps: "Maps", mod: "Mods" };
+const TITLES = { recording: "Recordings", maps: "Maps", mod: "Mods", script: "Scripts" };
 const WARNINGS = {
   recording: "The recording is only in this browser, unless you have a copy.",
   maps: "Recordings that need its maps can't be watched without it.",
   mod: "Its settings go too. Recordings made with it stay.",
+  script: "The page keeps no copy.",
 };
 
 function element(name, text, more = {}) {

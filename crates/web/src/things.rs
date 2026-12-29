@@ -1,5 +1,6 @@
 //! What `www/worker.js` calls for the player's own files.
 use crate::{
+    first, is_first,
     parcel::{self, Sorted},
     shelf::{self, Sort},
     worker::{told, Handle, Remote},
@@ -22,12 +23,17 @@ pub struct Thing {
 }
 #[wasm_bindgen]
 pub fn things() -> Result<Vec<Thing>, JsError> {
-    let things = shelf::list(Path::new(GAME), Path::new(USER)).map_err(told)?;
+    let things = match is_first() {
+        true => first::list(Path::new(USER)),
+        false => shelf::list(Path::new(GAME), Path::new(USER)),
+    };
+    let things = things.map_err(told)?;
     let things = things.into_iter().map(|thing| Thing {
         sort: match thing.sort {
             Sort::Recording => "recording",
             Sort::Maps => "maps",
             Sort::Mod => "mod",
+            Sort::Script => "script",
         }
         .into(),
         name: thing.name,
@@ -41,7 +47,11 @@ pub fn things() -> Result<Vec<Thing>, JsError> {
 }
 #[wasm_bindgen]
 pub fn settings() -> Result<Vec<u8>, JsError> {
-    shelf::settings(Path::new(USER)).map_err(told)
+    let settings = match is_first() {
+        true => first::settings(Path::new(USER)),
+        false => shelf::settings(Path::new(USER)),
+    };
+    settings.map_err(told)
 }
 
 /// A file or folder that the player chose. First `add` everything in it, then
@@ -68,7 +78,11 @@ impl Parcel {
     }
     /// The result is what the player should hear.
     pub fn sort(&mut self, there: Vec<String>) -> Result<String, JsError> {
-        let sorted = self.parcel.sort(&there).map_err(told)?;
+        let sorted = match is_first() {
+            true => first::sort(&self.parcel, &there),
+            false => self.parcel.sort(&there),
+        };
+        let sorted = sorted.map_err(told)?;
         let summary = sorted.summary.clone();
         self.sorted = Some(sorted);
         Ok(summary)

@@ -127,6 +127,10 @@ impl Entry {
         }
         Ok(bytes)
     }
+    /// Its bytes in the archive.
+    pub fn packed(&self) -> usize {
+        self.packed
+    }
     /// Read one file, which may have so many bytes, without loading the archive.
     pub fn read(&self, file: &File, limit: usize) -> io::Result<Vec<u8>> {
         if self.size > limit || self.packed > limit {

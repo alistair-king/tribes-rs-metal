@@ -1,3 +1,6 @@
+import { asking, hands, openPage, until, wait } from "./probe-hands.js";
+import { first } from "./probe-first.js";
+
 // Does one job in a worker, or with the real page, and sends the answer to
 // tests/browser.mjs.
 const asked = new URLSearchParams(location.search);
@@ -18,33 +21,6 @@ async function goOn() {
     if (page) return location.replace(page);
     await wait(500);
   }
-}
-
-const wait = (milliseconds) => new Promise((later) => setTimeout(later, milliseconds));
-// Wait until something is true, or give up.
-async function until(what, holds, seconds = 30) {
-  for (const end = performance.now() + seconds * 1000; performance.now() < end; await wait(20)) {
-    const value = await holds();
-    if (value) return value;
-  }
-  throw new Error(`waited in vain for ${what}`);
-}
-
-// The real page. `shows` waits for one of its parts, and `said` has everything
-// that the page said by then.
-async function openPage(address = "index.html") {
-  const frame = document.createElement("iframe");
-  frame.style = "width: 960px; height: 600px";
-  frame.src = address;
-  document.body.append(frame);
-  await new Promise((loaded) => (frame.onload = loaded));
-  const said = [];
-  const part = (id) => frame.contentDocument.getElementById(id);
-  const shows = async (id) => {
-    await until(id, () => part(id) && !part(id).hidden);
-    said.push(part("state").textContent);
-  };
-  return { frame, part, said, shows };
 }
 
 // Give the page an installer as a player would, then remove the game. The
@@ -92,45 +68,9 @@ async function refusal() {
 async function play() {
   const result = {};
   const { frame, part, shows } = await openPage("index.html?speed&options=-mission Katabatic CTF");
-  const page = frame.contentDocument;
-  const view = frame.contentWindow;
-  // Only a real click may lock the mouse, so this only looks as if.
-  let locked = null;
-  const lock = (to) => {
-    locked = to;
-    page.dispatchEvent(new Event("pointerlockchange"));
-  };
-  Object.defineProperty(page, "pointerLockElement", { get: () => locked });
-  page.hasFocus = () => true;
-  page.exitPointerLock = () => lock(null);
-  let refuses = true;
-  view.HTMLCanvasElement.prototype.requestPointerLock = async function () {
-    if (refuses) throw new Error("no click");
-    lock(this);
-  };
-  // The same for the whole screen.
-  let whole = null;
-  const fill = (to) => {
-    whole = to;
-    page.dispatchEvent(new Event("fullscreenchange"));
-  };
-  Object.defineProperty(page, "fullscreenElement", { get: () => whole });
-  page.documentElement.requestFullscreen = async () => fill(page.documentElement);
-  const { worker, sound } = view.game;
-  const ask = (script) =>
-    new Promise((answer) => {
-      const listen = ({ data }) => {
-        if (data.answer === undefined) return;
-        worker.removeEventListener("message", listen);
-        answer(data.answer);
-      };
-      worker.addEventListener("message", listen);
-      worker.postMessage({ ask: script });
-    });
-  const key = (type, code, key = "") => view.dispatchEvent(new view.KeyboardEvent(type, { code, key, cancelable: true }));
-  const mouse = (type, options = {}) =>
-    page.querySelector("canvas").dispatchEvent(new view.MouseEvent(type, { bubbles: true, cancelable: true, clientX: 480, clientY: 300, ...options }));
-  const click = () => (mouse("mousedown"), mouse("mouseup"));
+  const hand = hands(frame);
+  const { page, view, ask, key, mouse, click, lock, fill } = hand;
+  const { sound } = view.game;
 
   await shows("play");
   if (byHand) {
@@ -142,14 +82,14 @@ async function play() {
   if (!box.checked) box.click();
   await begin(part);
   await until("a picture", () => page.querySelector("canvas.ready"));
-  result.filled = Boolean(whole);
+  result.filled = Boolean(hand.whole);
   result.setting = await ask("return $pref::fromTheTest;");
   result.title = part("title").naturalWidth;
 
   await until("the invitation", () => !part("invitation").hidden);
-  refuses = false;
+  hand.refuses = false;
   mouse("mousedown");
-  await until("the lock", () => locked);
+  await until("the lock", () => hand.locked);
   result.invited = !part("invitation").hidden;
   // The first click puts the player into the game.
   await wait(3000);
@@ -205,13 +145,13 @@ async function play() {
   const shown = () => ask("return Canvas.getContent().getName();");
   result.once = (await shown()) === "LobbyGui";
   // Back to the game. The click brings the mouse and the whole screen back.
-  refuses = true;
+  hand.refuses = true;
   key("keydown", "Escape", "Escape");
   key("keyup", "Escape", "Escape");
   await until("the game", async () => (await shown()) === "PlayGui" && !part("invitation").hidden);
-  refuses = false;
+  hand.refuses = false;
   mouse("mousedown");
-  await until("both", () => locked && whole);
+  await until("both", () => hand.locked && hand.whole);
   // The same without an invitation, as after a click in the menu.
   await wait(300);
   lock(null);
@@ -220,7 +160,7 @@ async function play() {
   await wait(300);
   key("keydown", "Escape", "Escape");
   key("keyup", "Escape", "Escape");
-  result.back = await until("both again", () => Boolean(locked && whole));
+  result.back = await until("both again", () => Boolean(hand.locked && hand.whole));
   // No script saves this now. It has to survive both ways to leave.
   await ask(`$pref::fromTheTest = "${asked.get("setting")}";`);
   if (asked.get("leave") === "close") {
@@ -256,16 +196,7 @@ async function shelf() {
     const buttons = [...part("things").querySelectorAll(".thing")[row].querySelectorAll("button")];
     buttons.find((button) => button.textContent === label).click();
   };
-  const ask = (script) =>
-    new Promise((answer) => {
-      const { worker } = view().game;
-      worker.addEventListener("message", function listen({ data }) {
-        if (data.answer === undefined) return;
-        worker.removeEventListener("message", listen);
-        answer(data.answer);
-      });
-      worker.postMessage({ ask: script });
-    });
+  const ask = (script) => asking(view().game.worker())(script);
   // Start, look at something, and leave again.
   const visit = async (start, look) => {
     const page = frame.contentDocument;
@@ -337,14 +268,14 @@ async function shelf() {
   return JSON.stringify(result);
 }
 
-const pages = { page: usePage, refusal, play, shelf };
+const pages = { page: usePage, refusal, play, shelf, first: () => first(asked) };
 if (!job) {
   state("Waiting for a test…");
   goOn();
 } else if (pages[job]) {
   pages[job]().then(report, (e) => report(`error ${e} ${e.stack}`));
 } else {
-  const worker = new Worker(new URL("probe-worker.js", import.meta.url), { type: "module" });
+  const worker = new Worker(new URL("probe-worker.js", import.meta.url), { type: "module", name: asked.get("game") ?? "second" });
   worker.onerror = (event) => report(`error ${event.message}`);
   worker.onmessage = (event) => report(event.data);
   worker.postMessage(location.search);

@@ -1,11 +1,17 @@
 //! The game on a canvas. The page tells what the player presses, and plays what
 //! is to be heard.
-use crate::{keys, screen::Screen, worker::told, GAME, USER};
+use crate::{is_first, keys, screen::Screen, worker::told, GAME, USER};
 use std::{
+    io,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
-use tribes_engine::{boot, disk, play::Play, prefs};
+use tribes_engine::{
+    boot, disk,
+    first::program::{self, Program},
+    play::Play,
+    prefs,
+};
 use tribes_frame::{
     speaker::{Music, Speaker},
     Event, Game, Kind, Platform,
@@ -35,10 +41,50 @@ impl Platform for Browser {
 const SETTINGS: &str = "base/prefs/clientPrefs.cs";
 const SAVE: &str = r#"if (!isPlayingDemo()) export("$pref::*", "prefs/ClientPrefs.cs", false);"#;
 
+enum Running {
+    First(Box<Program>),
+    Second(Box<Play>),
+}
+impl Running {
+    fn game(&mut self) -> &mut dyn Game {
+        match self {
+            Self::First(program) => &mut **program,
+            Self::Second(play) => &mut **play,
+        }
+    }
+}
+/// `options` are the same as on a Mac, where `-1` starts the first game.
+/// `recording` is the path of one to watch.
+fn start(options: &[String], recording: Option<&Path>) -> io::Result<Running> {
+    let (game, user) = (Path::new(GAME), Path::new(USER));
+    if is_first() {
+        let options: Vec<_> = options.iter().map(String::as_str).collect();
+        let mut program = Program::start(game, user, &options)?;
+        program.vm.platform = &Browser;
+        if let Some(name) = recording.and_then(Path::file_stem) {
+            program.watch(&name.to_string_lossy());
+        }
+        return Ok(Running::First(program.into()));
+    }
+    let mut vm = boot::boot(&Browser, game, user, &boot::complete(options))?;
+    if let Some(file) = recording {
+        vm.watch(file);
+    }
+    Ok(Running::Second(Play::new(vm).into()))
+}
+/// What `hud` of `Player` takes the numbers of.
+#[wasm_bindgen]
+pub fn hud_sizes() -> Vec<String> {
+    program::hud_sizes().into()
+}
+
 /// The licence of the game, if the player has not accepted it yet, as a text of
-/// Windows.
+/// Windows. The first game never asked.
 #[wasm_bindgen]
 pub fn licence() -> Result<Option<Vec<u8>>, JsError> {
+    if is_first() {
+        return Ok(None);
+    }
     let settings = prefs::read(&Path::new(USER).join(SETTINGS)).map_err(told)?;
     if prefs::has_accepted(&settings) {
         return Ok(None);
@@ -55,7 +101,7 @@ pub fn accept_licence() -> Result<(), JsError> {
 
 #[wasm_bindgen]
 pub struct Player {
-    play: Play,
+    running: Running,
     screen: Screen,
     size: [f32; 2],
     /// Of the last picture.
@@ -65,7 +111,6 @@ pub struct Player {
 }
 #[wasm_bindgen]
 impl Player {
-    /// `options` are the same as on a Mac. `recording` is one to watch.
     pub async fn open(
         canvas: OffscreenCanvas,
         options: Vec<String>,
@@ -73,14 +118,9 @@ impl Player {
     ) -> Result<Player, JsError> {
         // Without WebGPU there is no need to load anything.
         let screen = Screen::open(canvas).await.map_err(|e| JsError::new(&e))?;
-        let options = boot::complete(&options);
-        let vm = boot::boot(&Browser, Path::new(GAME), Path::new(USER), &options);
-        let mut vm = vm.map_err(told)?;
-        if let Some(file) = recording {
-            vm.watch(Path::new(&file));
-        }
+        let running = start(&options, recording.as_ref().map(Path::new));
         Ok(Self {
-            play: Play::new(vm),
+            running: running.map_err(told)?,
             screen,
             size: [1.; 2],
             speaker: Speaker::default(),
@@ -91,7 +131,7 @@ impl Player {
     /// Let the game go on and draw it. `seconds` have passed since the last time.
     pub fn frame(&mut self, seconds: f64, width: u32, height: u32) {
         self.size = [width as f32, height as f32];
-        let feed = self.play.frame(seconds, self.size);
+        let feed = self.running.game().frame(seconds, self.size);
         self.captures = feed.capture_mouse;
         self.quits = feed.quit;
         // Files come only once. The rest stays with the engine.
@@ -211,6 +251,13 @@ impl Player {
     pub fn release(&mut self) {
         self.tell(event(Kind::Focus));
     }
+    /// How large the display of the first game is, as one of `hud_sizes`.
+    pub fn hud(&mut self, code: u32) {
+        self.tell(Event {
+            code,
+            ..event(Kind::Choice)
+        });
+    }
     pub fn music_ended(&mut self) {
         self.tell(event(Kind::MusicEnd));
     }
@@ -218,10 +265,20 @@ impl Player {
     /// Save all settings, as scripts do when the game quits. A page may close
     /// without a word. What a recording has set isn't the player's.
     pub fn save(&mut self) {
-        self.play.ask(SAVE);
+        match &mut self.running {
+            Running::First(program) => program.save(),
+            Running::Second(play) => {
+                play.ask(SAVE);
+            }
+        }
     }
     pub fn close(self) {
-        self.play.close();
+        match self.running {
+            Running::First(program) => program.close(),
+            Running::Second(play) => {
+                play.close();
+            }
+        }
     }
 
     pub fn is_lost(&self) -> bool {
@@ -229,17 +286,23 @@ impl Player {
     }
     pub async fn restore(&mut self) -> Result<(), JsError> {
         let restored = self.screen.restore().await;
-        self.play.reload();
+        match &mut self.running {
+            Running::First(program) => program.reload(),
+            Running::Second(play) => play.reload(),
+        }
         restored.map_err(|e| JsError::new(&e))
     }
     /// Run a script, as the console does.
     pub fn ask(&mut self, script: &str) -> String {
-        self.play.ask(script)
+        match &mut self.running {
+            Running::First(program) => program.vm.eval_text(script).to_string(),
+            Running::Second(play) => play.ask(script),
+        }
     }
 }
 impl Player {
     fn tell(&mut self, event: Event) {
-        self.play.event(event);
+        self.running.game().event(event);
     }
 }
 fn event(kind: Kind) -> Event {

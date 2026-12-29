@@ -3,7 +3,7 @@
 use crate::{
     archive::{self, Entry},
     disk,
-    install::Unpacker,
+    install::{self, Files},
     invalid,
 };
 use std::{
@@ -46,26 +46,73 @@ pub fn game_data(zip: &Path, cache: &Path) -> io::Result<PathBuf> {
     result.map(|()| target)
 }
 fn unpack(zip: &Path, folder: &Path) -> io::Result<()> {
-    let zip = disk::File::open(zip)?;
-    let entries = archive::directory(&zip)?;
-    for (name, entry) in inside(&entries)? {
-        let path = folder.join(name);
-        fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(path, entry.read(&zip, FILE_LIMIT)?)?;
-    }
-    let is_patch = |entry: &&Entry| entry.name.to_ascii_lowercase().ends_with(PATCH);
-    let Some(entry) = entries.iter().find(is_patch) else {
-        return Ok(());
-    };
-    let patch = folder.join(&PATCH[1..]);
-    fs::write(&patch, entry.read(&zip, FILE_LIMIT)?)?;
-    for files in Unpacker::open_patch(&patch)? {
+    for files in Unpacker::open(zip)? {
         let (names, data) = files?;
         for name in names {
-            fs::write(folder.join(name), &data)?;
+            let path = folder.join(name);
+            fs::create_dir_all(path.parent().unwrap())?;
+            fs::write(path, &data)?;
         }
     }
-    fs::remove_file(patch)
+    Ok(())
+}
+/// Takes the ZIP file apart, one file after the other. Those of the patch come
+/// last and take the place of older ones. A mistake is the last item.
+pub struct Unpacker {
+    zip: disk::File,
+    files: std::vec::IntoIter<(String, Entry)>,
+    patch: Option<Entry>,
+    patching: Option<install::Unpacker>,
+    /// How many bytes are done, and how many there are.
+    pub done: usize,
+    pub size: usize,
+}
+impl Unpacker {
+    pub fn open(zip: &Path) -> io::Result<Self> {
+        let zip = disk::File::open(zip)?;
+        let entries = archive::directory(&zip)?;
+        let is_patch = |entry: &&Entry| entry.name.to_ascii_lowercase().ends_with(PATCH);
+        let patch = entries.iter().find(is_patch).cloned();
+        let files = inside(&entries)?.into_iter();
+        let files: Vec<_> = files
+            .map(|(name, entry)| (name.to_owned(), entry.clone()))
+            .collect();
+        let all = files.iter().map(|(_, entry)| entry).chain(&patch);
+        Ok(Self {
+            done: 0,
+            size: all.map(Entry::packed).sum(),
+            zip,
+            files: files.into_iter(),
+            patch,
+            patching: None,
+        })
+    }
+    fn step(&mut self) -> io::Result<Option<Files>> {
+        if let Some((name, entry)) = self.files.next() {
+            self.done += entry.packed();
+            return Ok(Some((vec![name], entry.read(&self.zip, FILE_LIMIT)?)));
+        }
+        if let Some(entry) = self.patch.take() {
+            let patch = entry.read(&self.zip, FILE_LIMIT)?;
+            self.patching = Some(install::Unpacker::open_patch(patch)?);
+        }
+        let files = self.patching.as_mut().and_then(Iterator::next);
+        if files.is_none() {
+            self.done = self.size;
+        }
+        files.transpose()
+    }
+}
+impl Iterator for Unpacker {
+    type Item = io::Result<Files>;
+    fn next(&mut self) -> Option<Self::Item> {
+        let step = self.step().transpose();
+        if matches!(step, Some(Err(_))) {
+            self.files = Vec::new().into_iter();
+            (self.patch, self.patching) = (None, None);
+        }
+        step
+    }
 }
 /// The files of the game with their names in its folder, wherever that is.
 fn inside(entries: &[Entry]) -> io::Result<Vec<(&str, &Entry)>> {
@@ -108,5 +155,27 @@ mod tests {
         ]))
         .is_err());
         fs::remove_file(zip).unwrap();
+    }
+    #[test]
+    #[ignore = "requires the first game"]
+    fn everything_comes_out_one_by_one() {
+        let root = Path::new(crate::ROOT);
+        let zip = root.join(crate::first::ARCHIVE);
+        let folder = game_data(&zip, &root.join("cache")).unwrap();
+        let mut files = std::collections::BTreeMap::new();
+        let mut unpacker = Unpacker::open(&zip).unwrap();
+        let mut before = 0;
+        while let Some(step) = unpacker.next() {
+            let (names, data) = step.unwrap();
+            // Like the disk of a Mac, a later one takes the place of an older one.
+            files.extend(names.into_iter().map(|n| (n.to_lowercase(), data.clone())));
+            assert!((before..=unpacker.size).contains(&unpacker.done));
+            before = unpacker.done;
+        }
+        assert_eq!(unpacker.done, unpacker.size);
+        assert!(files.len() > 300, "{}", files.len());
+        for (name, data) in files {
+            assert!(fs::read(folder.join(&name)).unwrap() == data, "{name}");
+        }
     }
 }

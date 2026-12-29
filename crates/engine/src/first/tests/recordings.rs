@@ -342,3 +342,29 @@ fn others_in_a_recording_move_smoothly() {
         let _ = std::fs::remove_dir_all(user);
     }
 }
+/// A page starts one by its name, and its graphics card may forget everything.
+#[test]
+#[ignore = "requires the first game"]
+fn a_recording_starts_by_name_and_is_drawn_again() {
+    let (mut program, user) = menu();
+    let files = std::fs::read_dir(installed().join("Recordings")).unwrap();
+    let mut files = files.map(|file| file.unwrap().path());
+    let file = files.find(|file| file.extension().is_some_and(|end| end == "rec"));
+    program.watch(file.unwrap().file_stem().unwrap().to_str().unwrap());
+    program.advance(20.);
+    assert_eq!(pages(&program), ["playgui"]);
+    let [before, after] = ["before", "after"].map(|name| {
+        let picture = shoot(&mut program, &format!("forgotten-{name}"));
+        program.reload();
+        picture
+    });
+    let differ = before.pixels.iter().zip(&after.pixels);
+    let differ = differ.filter(|(a, b)| a.abs_diff(**b) > 8).count();
+    assert!(differ < before.pixels.len() / 100, "{differ} differ");
+    // The menu has its pictures again, too.
+    program.vm.eval_text("startMainMenuScreen();");
+    let menu = shoot(&mut program, "forgotten-menu");
+    let bright = menu.pixels.iter().filter(|n| **n > 40).count();
+    assert!(bright > menu.pixels.len() / 3);
+    let _ = std::fs::remove_dir_all(user);
+}

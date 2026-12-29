@@ -3,7 +3,7 @@
 ![Stonehenge in Starsiege: Tribes](docs/images/stonehenge.png)
 ![Dangerous Crossings in Tribes 2](docs/images/dangerous-crossings.png)
 
-This project brings Starsiege: Tribes and Tribes 2 to the Mac with Apple Silicon, and Tribes 2 to the browser, too. They aren't remakes. The original games kept their rules in scripts written in TorqueScript, and we run those same scripts. We only provide the engine below them: files, the script language, objects, movement, collision, graphics and sound.
+This project brings Starsiege: Tribes and Tribes 2 to the Mac with Apple Silicon, and to the browser, too. They aren't remakes. The original games kept their rules in scripts written in TorqueScript, and we run those same scripts. We only provide the engine below them: files, the script language, objects, movement, collision, graphics and sound.
 
 This has a useful side effect. Whoever changes the scripts changes the game, so mods work here for the same reason the stock game does. See the [modding guide](docs/modding.md).
 
@@ -184,7 +184,7 @@ The game saves the key with your settings. If you remove the script, choose a ke
 
 ## In a browser
 
-**[Play Tribes 2 in the browser](https://alistair-king.github.io/tribes2-rs/)**, with your own `tribes2gsi.exe`. Drop it on the page. It unpacks the game into the storage of your browser, which takes about 610 MB, and the game never leaves your computer. After that, **Play** is enough. The page can remove everything again.
+**[Play Tribes 2 or Starsiege: Tribes in the browser](https://alistair-king.github.io/tribes2-rs/)**, with your own `tribes2gsi.exe` or `tribes_fullgame.zip`. Choose the game at the top and drop the file on the page. It unpacks the game into the storage of your browser, which takes about 610 MB for Tribes 2 and 170 MB for Starsiege: Tribes, and the game never leaves your computer. After that, **Play** is enough. The page can remove everything again. Both games can be there at once. You can't play with others in the browser.
 
 The page runs the same engine and the same scripts. You need a browser with WebGPU. We tested Firefox, Chrome and Safari on a Mac with Apple Silicon, and nothing on other systems yet.
 
@@ -204,7 +204,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 -d target/web
 
 Then open `http://localhost:8000`.
 
-The start page also takes recordings, map packs, mods and saved settings, and has options for full screen and sharpness. [web.md](docs/documentation/web.md) explains them all.
+The start page also takes recordings, maps, mods or scripts, and saved settings, and has options for full screen and sharpness. [web.md](docs/documentation/web.md) explains them all.
 
 ## Settings
 

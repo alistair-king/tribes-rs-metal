@@ -270,7 +270,13 @@ impl Renderer {
         // What is set already doesn't have to be set again.
         let (mut shown, mut state, mut pictures, mut mesh, mut limits) =
             (None, None, None, None, None);
-        for (i, draw) in draws.iter().enumerate() {
+        let mut next = 0;
+        while let Some(draw) = draws.get(next) {
+            let i = next;
+            let more = draws[i..].windows(2);
+            next += 1 + more.take_while(|pair| goes_on(&pair[0], &pair[1])).count();
+            let last = &draws[next - 1];
+            let count = last.first + last.count - draw.first;
             let Some(view) = views.get(draw.view as usize) else {
                 continue;
             };
@@ -278,8 +284,8 @@ impl Renderer {
                 0 => Some(&self.moving.buffer),
                 number => self.buffers.get(&number),
             };
-            let end = (u64::from(draw.first) + u64::from(draw.count)) * size_of::<Vertex>() as u64;
-            let Some(buffer) = buffer.filter(|b| draw.count > 0 && end <= b.size()) else {
+            let end = (u64::from(draw.first) + u64::from(count)) * size_of::<Vertex>() as u64;
+            let Some(buffer) = buffer.filter(|b| count > 0 && end <= b.size()) else {
                 continue;
             };
             let clip = match draw.clip {
@@ -318,9 +324,17 @@ impl Renderer {
             }
             let places = [start::<View>(draw.view as usize), start::<Draw>(i)];
             pass.set_bind_group(0, &lists.group, &places.map(|at| at as u32));
-            pass.draw(draw.first..draw.first + draw.count, 0..1);
+            pass.draw(draw.first..draw.first + count, 0..1);
         }
     }
+}
+/// Whether one draw can do both, such as two letters of a text. Each draw is a
+/// few calls to the browser, which take longer than anything else here.
+fn goes_on(a: &Draw, b: &Draw) -> bool {
+    let look = |d: &Draw| (d.buffer, d.texture, d.light, d.mode, d.blend, d.view);
+    a.first.checked_add(a.count) == Some(b.first)
+        && look(a) == look(b)
+        && (a.color, a.place, a.clip) == (b.color, b.place, b.clip)
 }
 fn begin<'a>(
     commands: &'a mut wgpu::CommandEncoder,

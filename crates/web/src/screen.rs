@@ -36,7 +36,10 @@ impl Screen {
         let (device, queue) = device.map_err(|e| format!("The graphics card refused: {e}"))?;
         let lost = Arc::new(AtomicBool::new(false));
         let tell = lost.clone();
-        device.set_device_lost_callback(move |_, _| tell.store(true, Ordering::Relaxed));
+        device.set_device_lost_callback(move |why, text| {
+            crate::worker::warn(&format!("The graphics card is lost: {why:?} {text}"));
+            tell.store(true, Ordering::Relaxed);
+        });
         let config = surface.get_default_config(&adapter, 1, 1);
         let config = config.ok_or("The graphics card can't draw on this page.")?;
         let renderer = Renderer::new(device.clone(), queue, config.format);

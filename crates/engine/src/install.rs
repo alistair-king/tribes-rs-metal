@@ -62,10 +62,29 @@ fn unpack(installer: &Path, dest: &Path) -> io::Result<()> {
 
 /// Files that are the same, by their names in GameData, and what is in them.
 pub type Files = (Vec<String>, Vec<u8>);
+enum Installer {
+    File(File),
+    /// It came out of an archive.
+    Held(Vec<u8>),
+}
+impl Installer {
+    fn size(&self) -> io::Result<u64> {
+        match self {
+            Self::File(file) => file.size(),
+            Self::Held(bytes) => Ok(bytes.len() as u64),
+        }
+    }
+    fn read_at(&self, at: usize, len: usize) -> io::Result<Vec<u8>> {
+        match self {
+            Self::File(file) => file.read_at(at, len),
+            Self::Held(bytes) => Ok(bytes[at..at + len].to_vec()),
+        }
+    }
+}
 /// Takes the installer apart, one file after the other. A mistake is the last
 /// item, and without one the game is complete.
 pub struct Unpacker {
-    installer: File,
+    installer: Installer,
     /// How many bytes are done, and how many there are.
     pub done: usize,
     pub size: usize,
@@ -75,14 +94,13 @@ pub struct Unpacker {
 }
 impl Unpacker {
     pub fn open(installer: &Path) -> io::Result<Self> {
-        Self::open_at(installer, OFFSET, PREFIX)
+        Self::open_at(Installer::File(File::open(installer)?), OFFSET, PREFIX)
     }
     /// The patch to version 1.11 of the first game.
-    pub fn open_patch(patch: &Path) -> io::Result<Self> {
-        Self::open_at(patch, PATCH_OFFSET, PATCH_PREFIX)
+    pub fn open_patch(patch: Vec<u8>) -> io::Result<Self> {
+        Self::open_at(Installer::Held(patch), PATCH_OFFSET, PATCH_PREFIX)
     }
-    fn open_at(installer: &Path, offset: usize, prefix: &'static [u8]) -> io::Result<Self> {
-        let installer = File::open(installer)?;
+    fn open_at(installer: Installer, offset: usize, prefix: &'static [u8]) -> io::Result<Self> {
         let size = installer.size()?;
         if size <= offset as u64 || size > INSTALLER_LIMIT as u64 {
             return Err(invalid("invalid installer size"));

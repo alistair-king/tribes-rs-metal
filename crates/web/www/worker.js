@@ -1,8 +1,10 @@
 // The engine. It can only be asked one thing after the other.
-import init, { accept_licence, changes, licence, Player, settings, things, welcome } from "./tribes_web.js";
+import init, { accept_licence, changes, hud_sizes, licence, Player, settings, things, welcome } from "./tribes_web.js";
 import { add, fileAt, forgetGame, forgetPlayer, importGame, isComplete, keep, mount, playerSize, removeThing } from "./store.js";
 
-let last = init();
+// The page gives this worker the name of its game.
+const isFirst = self.name === "first";
+let last = init().then(() => isFirst && postMessage({ huds: hud_sizes() }));
 const next = (work, tell = "error") => {
   last = last.then(work).catch((e) => postMessage({ [tell]: `That didn't work: ${e.message ?? e}` }));
 };
@@ -29,7 +31,7 @@ async function dress() {
     return canvas.convertToBlob();
   };
   const background = await file(seen.background, seen.background_width);
-  return { background, title: await file(seen.title, seen.title_width) };
+  return { background, title: seen.title_width && (await file(seen.title, seen.title_width)) };
 }
 
 // Tells once a second how it goes.
@@ -62,6 +64,8 @@ let size = [0, 0];
 // What the player did since the last picture: methods of `Player`.
 let events = [];
 let player;
+// Nothing else can be asked of the player until a lost graphics card is back.
+let restored = Promise.resolve();
 
 function hear() {
   const clips = [];
@@ -70,17 +74,17 @@ function hear() {
   const sound = { voices, echo: player.echo(), music: player.music(), track: player.track(), clips };
   postMessage({ sound }, [voices.buffer, sound.track.buffer, ...clips.map((clip) => clip.wav.buffer)]);
 }
-async function play(canvas, options, recording) {
+async function play(canvas, options, recording, hud) {
   await mount();
   player = await Player.open(canvas, options, recording);
-  events = [];
+  events = isFirst ? [["hud", hud]] : [];
   const speed = new Speed();
   let captures = false;
   let shown = false;
   let before = performance.now();
   const draw = async (now) => {
     try {
-      if (player.is_lost()) await player.restore();
+      if (player.is_lost()) await (restored = player.restore());
       const start = performance.now();
       for (const [method, ...given] of events.splice(0)) player[method](...given);
       if (size[0] && size[1]) {
@@ -129,7 +133,7 @@ async function change({ parcels = [], remove, take, settings: wanted }) {
   if (remove) await attempt(() => removeThing(remove));
   if (parcels.length || remove) await tell();
   if (take) await attempt(async () => postMessage({ file: { name: take.split("/").pop(), blob: await fileAt(take) } }));
-  if (wanted) await attempt(() => postMessage({ file: { name: "tribes2-settings.zip", blob: new Blob([settings()]) } }));
+  if (wanted) await attempt(() => postMessage({ file: { name: isFirst ? "tribes-settings.zip" : "tribes2-settings.zip", blob: new Blob([settings()]) } }));
   const good = done.filter(Boolean);
   // More names than that nobody reads.
   const news = good.length > 3 ? [`Added ${good.length} files or folders.`] : good;
@@ -140,10 +144,12 @@ next(tell);
 onmessage = ({ data }) => {
   if (data.event) events.push(data.event);
   else if (data.size) size = data.size;
-  else if (data.save) {
-    player?.save();
-    keepNew(true);
-  } else if (data.ask) postMessage({ answer: player.ask(data.ask) });
+  else if (data.save)
+    restored.then(() => {
+      player?.save();
+      keepNew(true);
+    });
+  else if (data.ask) restored.then(() => postMessage({ answer: player.ask(data.ask) }));
   else if (data.check)
     next(async () => {
       await mount();
@@ -156,7 +162,7 @@ onmessage = ({ data }) => {
         accept_licence();
         await keep();
       }
-      await play(data.play, data.options, data.recording);
+      await play(data.play, data.options, data.recording, data.hud);
     }, "stopped");
   else if (data.parcels || data.remove || data.take || data.settings) next(() => change(data));
   else next(() => store(data));

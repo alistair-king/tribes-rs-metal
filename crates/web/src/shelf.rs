@@ -13,6 +13,8 @@ pub enum Sort {
     Recording,
     Maps,
     Mod,
+    /// Only the first Tribes has these apart from mods.
+    Script,
 }
 #[derive(Debug)]
 pub struct Thing {
@@ -76,7 +78,7 @@ pub fn list(game: &Path, user: &Path) -> io::Result<Vec<Thing>> {
     Ok(things)
 }
 /// Names in a folder, in the order of the alphabet. A missing one is empty.
-fn names(folder: &Path, kind: Kind) -> Vec<String> {
+pub(crate) fn names(folder: &Path, kind: Kind) -> Vec<String> {
     let found = disk::list(folder).unwrap_or_default().into_iter();
     let mut names: Vec<_> = found
         .filter(|found| found.kind == kind)
@@ -85,11 +87,11 @@ fn names(folder: &Path, kind: Kind) -> Vec<String> {
     names.sort_by_key(|name| stem(name).to_lowercase());
     names
 }
-fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 /// Bytes in a folder. Those of a mod are without what playing it wrote.
-fn size(folder: &Path, of_mod: bool) -> io::Result<u64> {
+pub(crate) fn size(folder: &Path, of_mod: bool) -> io::Result<u64> {
     let mut sum = 0;
     for name in names(folder, Kind::File) {
         sum += File::open(&folder.join(name))?.size()?;

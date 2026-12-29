@@ -88,6 +88,11 @@ const SIZE: &str = "pref::VideoFullScreenRes";
 const HUD: &str = "pref::HudSize";
 const HUD_SIZES: [[i32; 2]; 5] = [USUAL, [800, 600], [1024, 768], [1280, 960], [1600, 1200]];
 
+/// What a player can choose for `HUD Size`, the usual one first.
+pub fn hud_sizes() -> [String; HUD_SIZES.len()] {
+    HUD_SIZES.map(|[w, h]| format!("{w} x {h}"))
+}
+
 pub struct Program {
     pub vm: Vm<World>,
     art: Art,
@@ -133,9 +138,31 @@ impl Program {
             told: None,
         })
     }
-    /// The window is gone, and scripts save the settings.
-    pub fn close(mut self) {
+    /// Play a recording, as its page in the menu does. `name` is that of a file
+    /// in `recordings`, without its ending.
+    pub fn watch(&mut self, name: &str) {
+        self.vm.set_global("watched", name);
+        self.vm.eval_text(
+            r#"GuiLoadContentCtrl(MainWindow, "gui\\Recordings.gui");
+            Control::setValue(RecordingsTextList, $watched);
+            RecordingsGui::PlayDemo();"#,
+        );
+    }
+    /// The next picture is for a renderer that has nothing loaded yet.
+    pub fn reload(&mut self) {
+        let speaker = std::mem::take(&mut self.feed.speaker);
+        self.feed = Feed::default();
+        self.feed.speaker = speaker;
+        self.art = Art::default();
+        self.vm.host.local.has_objects |= self.scene.take().is_some();
+    }
+    /// Scripts save the settings, as they do when the program ends.
+    pub fn save(&mut self) {
         self.vm.call("onExit", &[]);
+    }
+    /// The window is gone.
+    pub fn close(mut self) {
+        self.save();
     }
     /// The player chose the size of the window, or the whole screen.
     fn set_mode(&mut self) {
@@ -156,7 +183,7 @@ impl Program {
         let chosen = chosen.unwrap_or(0);
         if self.told != Some(chosen) {
             self.told = Some(chosen);
-            let names = HUD_SIZES.map(|[w, h]| format!("{w} x {h}"));
+            let names = hud_sizes();
             let names = names.each_ref().map(String::as_str);
             self.vm.platform.set_menu("HUD Size", &names, chosen);
         }

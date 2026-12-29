@@ -5,7 +5,12 @@ use std::{
     path::Path,
     time::{Duration, SystemTime},
 };
-use tribes_engine::{disk, install::Unpacker, play::Play};
+use tribes_engine::{
+    disk,
+    first::unpack,
+    install::{self, Files},
+    play::Play,
+};
 use tribes_frame::Game;
 use tribes_gpu::wgpu::web_sys::OffscreenCanvas;
 use wasm_bindgen::prelude::*;
@@ -23,6 +28,8 @@ extern "C" {
     pub fn write(this: &Handle, bytes: &[u8]) -> Result<(), JsValue>;
     #[wasm_bindgen(js_namespace = console)]
     fn error(text: &str);
+    #[wasm_bindgen(js_namespace = console)]
+    pub fn warn(text: &str);
     #[wasm_bindgen(js_namespace = performance)]
     fn now() -> f64;
 }
@@ -97,6 +104,25 @@ pub fn changes() -> Result<Vec<Change>, JsError> {
     changes.collect::<io::Result<_>>().map_err(told)
 }
 
+enum Unpacker {
+    First(unpack::Unpacker),
+    Second(install::Unpacker),
+}
+impl Unpacker {
+    fn next(&mut self) -> Option<io::Result<Files>> {
+        match self {
+            Self::First(unpacker) => unpacker.next(),
+            Self::Second(unpacker) => unpacker.next(),
+        }
+    }
+    /// How many bytes are done, and how many there are.
+    fn state(&self) -> [usize; 2] {
+        match self {
+            Self::First(unpacker) => [unpacker.done, unpacker.size],
+            Self::Second(unpacker) => [unpacker.done, unpacker.size],
+        }
+    }
+}
 /// Takes the installer apart, one file at a time, so that the page can open the
 /// places for them in between.
 #[wasm_bindgen]
@@ -106,12 +132,17 @@ pub struct Import {
 }
 #[wasm_bindgen]
 impl Import {
+    /// `is_first` says which game it has to be.
     #[wasm_bindgen(constructor)]
-    pub fn new(handle: Handle, size: f64) -> Result<Import, JsError> {
+    pub fn new(handle: Handle, size: f64, is_first: bool) -> Result<Import, JsError> {
         let path = Path::new("installer");
         disk::add(path, Remote::new(handle, size), SystemTime::UNIX_EPOCH);
+        let unpacker = match is_first {
+            true => unpack::Unpacker::open(path).map(Unpacker::First),
+            false => install::Unpacker::open(path).map(Unpacker::Second),
+        };
         Ok(Self {
-            unpacker: Unpacker::open(path).map_err(told)?,
+            unpacker: unpacker.map_err(told)?,
             data: Vec::new(),
         })
     }
@@ -131,7 +162,8 @@ impl Import {
     }
     /// How much of the installer is done, from 0 to 1.
     pub fn part(&self) -> f64 {
-        self.unpacker.done as f64 / self.unpacker.size as f64
+        let [done, size] = self.unpacker.state();
+        done as f64 / size as f64
     }
 }
 

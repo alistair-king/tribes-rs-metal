@@ -14,7 +14,7 @@ use crate::{
 };
 use std::rc::Rc;
 
-const PALETTE: &str = "Shell.ppl";
+pub(super) const PALETTE: &str = "Shell.ppl";
 /// Colours of frames, from the outside in. The second row is for controls that
 /// can't be used.
 const FRAME: [[u32; 4]; 2] = [[240, 239, 238, 237], [236, 235, 234, 233]];

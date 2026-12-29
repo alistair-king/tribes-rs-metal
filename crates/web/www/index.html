@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>Tribes 2</title>
+<title>Tribes</title>
 <style>
   /* Looks like the windows of the game, whose own pictures and fonts can't be
      here. Once the player's copy is unpacked, two of them come from there. */
@@ -34,6 +34,10 @@
   #note a, footer a { color: var(--text); }
   :is(#note, footer) a:is(:hover, :focus-visible) { color: #fff; }
   code { font: inherit; color: #fff; }
+  b { font-weight: inherit; }
+  #games { position: relative; display: flex; justify-content: center; gap: .75rem; margin-bottom: 1rem; }
+  #games button { text-transform: none; color: var(--text); background: #0c4133; border-color: #0c4133; }
+  #games [aria-pressed="true"] { color: #001410; background: linear-gradient(#1da980, #16725a); }
 
   button, .button {
     display: inline-block; min-width: 9rem; padding: .25rem 1.25rem; border: 1px solid #0c4133; border-top-color: #8ed5c1; border-radius: 3px;
@@ -66,6 +70,7 @@
   button:disabled { opacity: .4; cursor: default; box-shadow: none; }
   .pick { position: relative; }
   #choices { display: flex; flex-wrap: wrap; justify-content: center; gap: .25rem 1.5rem; font-size: .875rem; }
+  #hud select { padding: .1rem .3rem; }
   #choices input { accent-color: #1da980; vertical-align: -2px; }
   [type="file"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 
@@ -87,18 +92,19 @@
   [hidden] { display: none !important; }
 </style>
 <main>
+  <nav id="games" aria-label="Game"><button value="second">Tribes 2</button><button value="first">Starsiege: Tribes</button></nav>
   <h1><span id="plain">TRIBES 2</span><img id="title" alt="TRIBES 2" hidden></h1>
   <div id="window">
     <p id="state" role="status">Looking for the game…</p>
     <label id="choose" hidden>
-      <span>Drop <code>tribes2gsi.exe</code> here, or choose it.</span>
-      <input type="file" accept=".exe">
+      <span id="drop"></span>
+      <input type="file" accept=".exe,.zip">
       <span class="button">Choose file</span>
     </label>
     <progress id="progress" max="1" value="0" aria-label="Unpacked" hidden></progress>
     <progress id="wait" aria-label="Loading" hidden></progress>
-    <p id="note" hidden>You need the original installer. It stays on this computer: the page only unpacks it into the storage of your browser, which takes about 610 MB. You can remove it from this page at any time.
-      <span><a href="https://www.tribesnext.com/" target="_blank" rel="noopener">TribesNext</a> is the community project that keeps the original game playable online.</span></p>
+    <p id="note" hidden><b id="need"></b> It stays on this computer: the page only unpacks it into the storage of your browser, which takes about <b id="room"></b>. You can remove it from this page at any time.
+      <span id="link"><a target="_blank" rel="noopener"></a><b></b></span></p>
     <pre id="licence" tabindex="0" hidden></pre>
     <p id="left" hidden>Your settings, recordings, maps and mods are still in this browser (<span></span>). <button class="dark">Remove those too</button></p>
     <div class="buttons">
@@ -110,14 +116,15 @@
       <label><input type="checkbox" name="fullscreen"> Full screen</label>
       <label title="Sharper on a large screen, but slower"><input type="checkbox" name="full"> Draw every pixel</label>
       <label><input type="checkbox" name="speed"> Show the speed</label>
+      <label id="hud" title="How large the display in a match is. A larger number makes it smaller">HUD <select></select></label>
     </div>
     <p id="news" role="status"></p>
     <section id="shelf" hidden>
       <div id="things"></div>
-      <p>Drop recordings (.rec), map packs (.vl2), mods (a folder or a .zip) or your saved settings here, or choose them.</p>
+      <p id="bring"></p>
       <div class="buttons">
-        <label class="pick"><input type="file" multiple accept=".rec,.vl2,.zip"><span class="button">Add files</span></label>
-        <label class="pick"><input type="file" webkitdirectory><span class="button">Add a mod folder</span></label>
+        <label class="pick"><input type="file" multiple accept=".rec,.vl2,.zip,.cs"><span class="button">Add files</span></label>
+        <label class="pick"><input type="file" webkitdirectory><span class="button" id="folder"></span></label>
         <button id="settings" class="dark">Save my settings</button>
       </div>
     </section>
@@ -125,7 +132,7 @@
       <button id="forget" hidden>Remove the game from this browser</button>
     </div>
   </div>
-  <footer>An unofficial fan project, not connected to the makers or owners of the game. <a href="https://github.com/alistair-king/tribes2-rs">Source code</a>, <a href="licences.txt">licences</a></footer>
+  <footer>An unofficial fan project, not connected to the makers or owners of the games. <a href="https://github.com/alistair-king/tribes2-rs">Source code</a>, <a href="licences.txt">licences</a></footer>
 </main>
 <p id="invitation" hidden>Click to go on playing</p>
 <p id="speed" hidden></p>

@@ -26,7 +26,7 @@ use std::{
     rc::Rc,
 };
 
-pub use art::Art;
+pub use art::{background, Art};
 pub(super) use functions::register;
 pub use input::event;
 pub(super) use paint::{draw, Scenery, Window};

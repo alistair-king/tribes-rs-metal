@@ -22,6 +22,8 @@ pub mod network;
 mod picture;
 pub mod play;
 pub mod prefs;
+#[cfg(test)]
+mod shoot;
 mod sight;
 pub mod sim;
 mod sizes;

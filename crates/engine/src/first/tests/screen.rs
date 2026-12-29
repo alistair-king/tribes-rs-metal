@@ -43,6 +43,15 @@ fn all_screens_can_be_read() {
     assert_eq!(menu.text("bitmap"), "DarkLogo.bmp");
 }
 
+#[test]
+#[ignore = "requires the first game"]
+fn a_page_shows_what_is_behind_the_menu() {
+    let picture = crate::first::screen::background(&installed(), &nobody()).unwrap();
+    assert_eq!([picture.width, picture.height], [640, 480]);
+    let bright = picture.pixels.iter().filter(|n| **n > 100).count();
+    assert!(bright > picture.pixels.len() / 4 + 10_000, "{bright}");
+}
+
 /// The menu of the original, opened by its first script.
 pub(super) fn menu() -> (Program, PathBuf) {
     let user = somebody();

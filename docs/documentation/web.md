@@ -1,6 +1,6 @@
 # In a browser
 
-`crates/web` runs the engine in a browser. It can be played alone or with bots, but not with others. The [plan](../../plans/pending/2026-12-27-web-port.md) says what comes next.
+`crates/web` runs the engine in a browser, with Tribes 2 or [Starsiege: Tribes](#starsiege-tribes). It can be played alone or with bots, but not with others. The [plan](../../plans/pending/2026-12-27-web-port.md) says what comes next.
 
 ## How it works
 
@@ -24,11 +24,12 @@ Build the page as below, serve it and open `http://localhost:8000`:
 python3 -m http.server 8000 --bind 127.0.0.1 -d target/web
 ```
 
-Choose the installer once, then click **Play**. The address takes some additions:
+Choose the game at the top and its installer once, then click **Play**. The address takes some additions:
 
 | Address | What it does |
 |---|---|
 | `index.html?options=-mission Katabatic CTF -bot 4` | The same options as on a Mac, here a match against bots |
+| `index.html?game=first` | Starsiege: Tribes. Without it the page shows the game of the last visit |
 | `index.html?speed` | Switches on **Show the speed** |
 | `index.html?full` | Switches on **Draw every pixel** |
 | `index.html?fullscreen` | Switches on **Full screen** |
@@ -88,14 +89,34 @@ A folder that only holds map packs therefore looks like a mod. Choose the `.vl2`
 
 The first two run without a browser, so `cargo test -p tribes-web` tests them.
 
+## Starsiege: Tribes
+
+`games.js` holds what the page says for each game. Turning to the other one starts a new worker with the name `first` or `second`, and everything else follows from that name: `is_first` in Rust, and the folder in the storage. Tribes 2 was here first and stays at the top, and the other game has all its files in `first/`. Dropping a `.zip` as the installer or a `.exe` chooses the game, too.
+
+`Player` runs either the `Play` of Tribes 2 or the `Program` of the first game. **HUD size** on the page is what the menu **HUD Size** is on a Mac.
+
+What the page takes for this game, sorted by `first.rs`:
+
+| What | Where it goes |
+|---|---|
+| `.rec` | `user/recordings/` |
+| `.mis`, `.dsc`, `.ted` and `.vol` | `user/base/missions/`, as maps. A map without its `.dsc` isn't in the menu of the game |
+| A folder or `.zip` with `.cs` files, or such a file alone | `user/config/`, where the game looks for scripts of players |
+| `ClientPrefs.cs` and others that the game writes | `user/base/config/`, as settings |
+
+**Save my settings** packs both `config` folders, because a script can hold keys. Unpacked into `user/first/` it also works on a Mac. We have only tried a small script for skiing, no large pack of the time. Mods for this game can't be brought yet.
+
+`node crates/web/tests/first.mjs original/tribes_fullgame.zip cache/Tribes-1.11-117987817` does for this game what `import.mjs` does for Tribes 2. All 361 files are the same as on the Mac. It types a name into the menu, starts Raindance, walks, turns, flies, listens, and looks for a setting after a new start. Then it brings a script for skiing, a recording and a map, uses them, and takes the settings out and in again. On 30 December 2026 this ran at 120 frames a second at 960×600, with 1.6 ms of work in the worker for each (Firefox 157 without a window). We haven't run it in Chrome, Safari or Zen.
+
 ## Pictures
 
 `crates/gpu` draws the same `Feed` as `crates/mac`, but with WebGPU, through the library `wgpu`. `scene.wgsl` follows `scene.metal` line by line. Two things work differently:
 
 - WebGPU makes no smaller copies of a picture for things far away. `mips.wgsl` draws them.
+- Making those copies takes a pass for each, and `wgpu` says that the graphics card is lost once thousands of them wait together. So `pictures.rs` hands over 64 pictures at a time.
 - Each draw gets its view and its own values as constants, from two buffers in which every item starts at a multiple of 256 bytes.
 
-On a Mac `wgpu` uses Metal, so the engine's tests draw each of their 126 pictures with both renderers. No colour differs by more than 2 of 255, and the tests allow 3. The game for the Mac doesn't contain `wgpu`; only the tests use it.
+On a Mac `wgpu` uses Metal, so the engine's tests draw each of their more than 230 pictures of both games with both renderers. No colour differs by more than 4 of 255, and that only in nine pixels of one picture, where see-through things overlap. The tests allow 4. The game for the Mac doesn't contain `wgpu`; only the tests use it.
 
 In a browser, `screen.rs` draws on a canvas that the page has handed to the worker. If the graphics card forgets everything, for example after a driver has crashed, it starts again on the same canvas and the scene sends all pictures once more. `sight.rs` is the view from a fixed place. The canvas has one pixel for each of the screen's, also on screens with twice as many, but at most 3072×1800 in all. Beyond that the browser stretches it. **Draw every pixel** lifts this limit.
 

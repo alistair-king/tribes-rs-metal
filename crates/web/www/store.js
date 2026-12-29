@@ -2,6 +2,9 @@
 // a worker can use this, because it reads and writes at once.
 import { add_file, changes, clear_files, Import, Parcel } from "./tribes_web.js";
 
+// Tribes 2 was here first, so its files are at the top. This worker has the name
+// of its game.
+const HOME = self.name === "first" ? ["first"] : [];
 // Says that the game is complete. It is written last and deleted first.
 const MARK = "complete";
 // What the player brought waits here until all of it has arrived. `ready` then
@@ -26,7 +29,11 @@ class Blobs {
   }
 }
 
-const root = () => navigator.storage.getDirectory();
+async function root() {
+  let folder = await navigator.storage.getDirectory();
+  for (const part of HOME) folder = await folder.getDirectoryHandle(part, { create: true });
+  return folder;
+}
 
 async function open(parts) {
   let folder = await root();
@@ -105,9 +112,10 @@ export async function isComplete() {
 }
 // Unpack the installer. `tell` hears how much is done, from 0 to 1.
 export async function importGame(installer, tell) {
-  await forgetGame();
-  const unpack = new Import(new Blobs(installer), installer.size);
+  // What is no game at all doesn't replace one that is there.
+  const unpack = new Import(new Blobs(installer), installer.size, self.name === "first");
   try {
+    await forgetGame();
     for (let names; (names = unpack.step()); ) {
       for (const name of names) await save(`game/${name}`, (file) => unpack.write(file));
       tell(unpack.part());
@@ -206,9 +214,17 @@ async function removeMod(folder) {
   for (const name of gone) await remove(`${folder}/${name}`);
   if (gone.length === names.length) await remove(folder);
 }
+// A map of the first game has several files.
+async function removeMap(path) {
+  const stem = (path) => path.replace(/\.[^./]*$/, "").toLowerCase();
+  const files = [];
+  for await (const file of walk(path.slice(0, path.lastIndexOf("/")))) files.push(file.path);
+  for (const file of files) if (stem(file) === stem(path)) await remove(file);
+}
 // One thing from the list, by its path.
 export async function removeThing(path) {
-  if (/\.(rec|vl2)$/i.test(path)) await remove(path);
+  if (/\.mis$/i.test(path)) await removeMap(path);
+  else if (/\.(rec|vl2)$/i.test(path) || /^user\/config\/[^/]+$/.test(path)) await remove(path);
   else await removeMod(path);
 }
 export async function fileAt(path) {

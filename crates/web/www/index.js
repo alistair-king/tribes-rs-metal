@@ -1,14 +1,18 @@
 // The page: it takes the installer, then shows the game, which runs in worker.js.
 import { Choices, fillScreen } from "./choices.js";
+import { GAMES, gameOf } from "./games.js";
 import { Input } from "./input.js";
 import { Shelf, size } from "./shelf.js";
 import { Sound } from "./sound.js";
 
 const part = (id) => document.getElementById(id);
-const PARTS = ["choose", "progress", "wait", "note", "licence", "accept", "play", "forget", "mods", "choices", "shelf", "left"];
+const PARTS = ["choose", "progress", "wait", "note", "licence", "accept", "play", "forget", "mods", "choices", "shelf", "left", "games"];
 const input = part("choose").querySelector("input");
-const READY = ["mods", "play", "choices", "shelf", "forget"];
-const worker = new Worker(new URL("worker.js", import.meta.url), { type: "module" });
+const READY = ["games", "play", "choices", "shelf", "forget"];
+const MISSING = ["games", "choose", "note"];
+// The engine with one of the games.
+let worker;
+let game;
 // index.html?options=-mission Katabatic CTF -bot 4
 const asked = new URLSearchParams(location.search);
 const options = asked.get("options")?.split(" ") ?? [];
@@ -23,7 +27,7 @@ let sound;
 // A recording that starts instead of the menu.
 let recording;
 // For tests, and whoever likes to look.
-window.game = { worker, sound: () => sound, shelf: () => shelf };
+window.game = { worker: () => worker, sound: () => sound, shelf: () => shelf };
 
 function show(text, ...ids) {
   part("state").textContent = text;
@@ -31,9 +35,10 @@ function show(text, ...ids) {
 }
 const answers = {
   part: (done) => (part("progress").value = done),
-  error: (text) => show(text, "choose", "note"),
+  error: (text) => show(text, ...MISSING),
   ready: (ready) =>
-    ready ? show("The game is unpacked and ready.", ...READY) : show("The game isn't here yet.", "choose", "note"),
+    ready ? show("The game is unpacked and ready.", ...READY, ...(game === "second" ? ["mods"] : [])) : show("The game isn't here yet.", ...MISSING),
+  huds: (names) => choices.showHuds(names),
   // What stays when the game is removed.
   left(bytes) {
     part("left").hidden = !bytes;
@@ -83,13 +88,45 @@ const answers = {
     location.reload();
   },
 };
-worker.onerror = (event) => show(`This browser can't run the game: ${event.message ?? "no module workers"}`);
-worker.onmessage = ({ data }) => {
-  for (const [what, value] of Object.entries(data)) answers[what]?.(value);
-};
+// Show one of the games. Only one runs at a time.
+function turnTo(name) {
+  worker?.terminate();
+  game = name;
+  localStorage.setItem("game", game);
+  if (asked.has("game")) {
+    asked.set("game", game);
+    history.replaceState(null, "", `?${asked}`);
+  }
+  const { title, drop, need, room, link, bring, folder } = GAMES[game];
+  document.title = title;
+  part("plain").textContent = part("title").alt = title.toUpperCase();
+  for (const button of part("games").children) button.ariaPressed = `${button.value === game}`;
+  const file = Object.assign(document.createElement("code"), { textContent: drop[1] });
+  part("drop").replaceChildren(drop[0], file, drop[2]);
+  part("need").textContent = need;
+  part("room").textContent = room;
+  part("link").hidden = !link;
+  if (link) {
+    Object.assign(part("link").querySelector("a"), { href: link.to, textContent: link.name });
+    part("link").querySelector("b").textContent = link.rest;
+  }
+  part("bring").textContent = bring;
+  part("folder").textContent = folder;
+  part("hud").hidden = game !== "first";
+  part("news").textContent = "";
+  answers.dress();
+  show("Looking for the game…");
+  worker = new Worker(new URL("worker.js", import.meta.url), { type: "module", name: game });
+  worker.onerror = (event) => show(`This browser can't run the game: ${event.message ?? "no module workers"}`);
+  worker.onmessage = ({ data }) => {
+    for (const [what, value] of Object.entries(data)) answers[what]?.(value);
+  };
+}
+part("games").onclick = ({ target }) => target.value && target.value !== game && turnTo(target.value);
 
 function take(file) {
   if (!file) return;
+  if (gameOf(file) !== game) turnTo(gameOf(file));
   // The browser may still delete the files if this is refused.
   navigator.storage.persist?.();
   part("progress").value = 0;
@@ -121,6 +158,10 @@ for (const name of ["dragenter", "dragover", "dragleave", "drop"]) {
   });
 }
 
+// index.html?game=first opens with that game, otherwise with the last one.
+const wanted = asked.get("game") ?? localStorage.getItem("game");
+turnTo(Object.hasOwn(GAMES, wanted) ? wanted : "second");
+
 const tell = (...event) => worker.postMessage({ event });
 part("play").onclick = () => begin();
 function begin(path) {
@@ -141,8 +182,8 @@ function start(accepted) {
   part("invitation").before(canvas);
   const pixels = canvas.transferControlToOffscreen();
   // The start script skips what follows the mod, so that comes last.
-  const mod = !recording && shelf.mod.value && !options.includes("-mod") ? ["-mod", shelf.mod.value] : [];
-  worker.postMessage({ play: pixels, options: recording ? [] : [...options, ...mod], recording, accepted }, [pixels]);
+  const mod = game === "second" && !recording && shelf.mod.value && !options.includes("-mod") ? ["-mod", shelf.mod.value] : [];
+  worker.postMessage({ play: pixels, options: recording ? [] : [...options, ...mod], recording, accepted, hud: Number(choices.hud.value) }, [pixels]);
   new ResizeObserver(([entry]) => {
     const exact = entry.devicePixelContentBoxSize?.[0];
     const { width, height } = entry.contentRect;

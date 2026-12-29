@@ -66,6 +66,12 @@ impl Parcel {
         }
         Ok(())
     }
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+    pub(crate) fn paths(&self) -> impl Iterator<Item = Vec<&str>> {
+        self.items.iter().map(|(path, _)| path.split('/').collect())
+    }
     /// Hand over an item in pieces.
     pub fn copy(&self, i: usize, to: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> io::Result<()> {
         match &self.items[i].1 {
@@ -80,11 +86,7 @@ impl Parcel {
     }
     /// `there` are the player's files so far, such as `user/base/maps.vl2`.
     pub fn sort(&self, there: &[String]) -> io::Result<Sorted> {
-        let paths: Vec<Vec<&str>> = self
-            .items
-            .iter()
-            .map(|(path, _)| path.split('/').collect())
-            .collect();
+        let paths: Vec<_> = self.paths().collect();
         let mut names = Names::new(there);
         let mut places = vec![None; paths.len()];
         let mut mods = Vec::new();
@@ -157,7 +159,7 @@ impl Parcel {
         })
     }
     /// Those in a ZIP file have a checksum instead.
-    fn check(&self, i: usize, read: impl Fn(&File) -> io::Result<()>) -> io::Result<()> {
+    pub(crate) fn check(&self, i: usize, read: impl Fn(&File) -> io::Result<()>) -> io::Result<()> {
         let (path, content) = &self.items[i];
         match content {
             Content::File(file) => read(file).map_err(|e| io::Error::other(format!("{path}: {e}"))),
@@ -205,7 +207,7 @@ fn is_inside(folder: &str) -> bool {
     INSIDE.iter().any(|name| name.eq_ignore_ascii_case(folder))
 }
 /// Folders themselves, and what a Mac adds.
-fn is_junk(path: &[&str]) -> bool {
+pub(crate) fn is_junk(path: &[&str]) -> bool {
     path.iter()
         .any(|part| part.is_empty() || part.starts_with('.') || *part == "__MACOSX")
 }
@@ -221,7 +223,7 @@ fn setting(path: &[&str]) -> Option<String> {
     Some(format!("user/{}/{}", clean(owner), path[at..].join("/")))
 }
 
-fn ends(name: &str, extension: &str) -> bool {
+pub(crate) fn ends(name: &str, extension: &str) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, end)| end.eq_ignore_ascii_case(extension))
 }
@@ -230,7 +232,7 @@ pub fn stem(name: &str) -> &str {
 }
 /// A name that scripts and every file system take. Scripts know one byte for
 /// each character.
-fn clean(name: &str) -> String {
+pub(crate) fn clean(name: &str) -> String {
     let good = |c: char| !c.is_control() && c <= 'ÿ' && !r#"/\:*?"<>|;%"#.contains(c);
     let name = name.chars().map(|c| if good(c) { c } else { '_' });
     let name = name.collect::<String>();
@@ -240,9 +242,9 @@ fn clean(name: &str) -> String {
 
 /// Names that exist, by their lower case. The game doesn't care about it, but
 /// the storage of a browser does.
-struct Names(BTreeMap<String, String>);
+pub(crate) struct Names(BTreeMap<String, String>);
 impl Names {
-    fn new(there: &[String]) -> Self {
+    pub fn new(there: &[String]) -> Self {
         let mut names = Self(BTreeMap::new());
         for path in there {
             names.spelled(path);
@@ -253,7 +255,7 @@ impl Names {
         self.0.contains_key(&path.to_lowercase())
     }
     /// The path as it was first written, and so for each folder in it.
-    fn spelled(&mut self, path: &str) -> String {
+    pub fn spelled(&mut self, path: &str) -> String {
         let (above, name) = match path.rsplit_once('/') {
             Some((above, name)) => (self.spelled(above) + "/", name),
             None => (String::new(), path),
@@ -262,7 +264,7 @@ impl Names {
         self.0.entry(path.to_lowercase()).or_insert(path).clone()
     }
     /// Never a name that is taken.
-    fn new_one(&mut self, folder: &str, name: &str) -> String {
+    pub fn new_one(&mut self, folder: &str, name: &str) -> String {
         let (stem, end) = name.rsplit_once('.').unwrap_or((name, ""));
         let more = (2..).map(|n| format!("{folder}/{stem} ({n}).{end}"));
         let mut all = std::iter::once(format!("{folder}/{name}")).chain(more);

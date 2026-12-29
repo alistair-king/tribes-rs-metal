@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.34 — 2026-12-30
+
+### Added
+
+- Starsiege: Tribes can be played in the browser, too. Choose it at the top of the page and drop `tribes_fullgame.zip` on it. The page also takes scripts, recordings, maps and saved settings for it, and has the choice of the **HUD size**. Tribes 2 and its settings stay where they are.
+
+### Changed
+
+- Starsiege: Tribes draws neighbouring parts of the ground with the same picture together, and WebGPU draws the letters of a text together.
+
+### Fixed
+
+- WebGPU lost the graphics card when hundreds of pictures arrived at once, loaded everything again and lost it again.
+- In the browser, a page that was hidden while a lost graphics card came back could stop the game.
+
 ## 0.3.33 — 2026-12-29
 
 ### Added

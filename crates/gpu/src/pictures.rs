@@ -9,6 +9,9 @@ use tribes_frame::{Draw, Picture};
 use wgpu::{Device, Queue, TextureFormat, TextureUsages};
 
 const FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
+/// So many pictures go to the graphics card together. Each smaller copy is a
+/// pass, and with thousands of them at once wgpu says that the card is lost.
+const TOGETHER: usize = 64;
 
 /// WebGPU doesn't make the smaller copies by itself.
 struct Halver {
@@ -98,21 +101,20 @@ impl Pictures {
         }
     }
     pub fn load(&mut self, device: &Device, queue: &Queue, new: Vec<(u32, Picture)>) {
-        if new.is_empty() {
-            return;
-        }
-        let mut commands = device.create_command_encoder(&Default::default());
-        for (number, picture) in new {
-            if picture.width == 0 {
-                self.all.remove(&number);
-                self.forget_pairs(number);
-                continue;
+        for group in new.chunks(TOGETHER) {
+            let mut commands = device.create_command_encoder(&Default::default());
+            for (number, picture) in group {
+                if picture.width == 0 {
+                    self.all.remove(number);
+                    self.forget_pairs(*number);
+                    continue;
+                }
+                let texture = upload(device, queue, picture);
+                self.halver.fill(device, &mut commands, &texture);
+                self.set(*number, texture);
             }
-            let texture = upload(device, queue, &picture);
-            self.halver.fill(device, &mut commands, &texture);
-            self.set(number, texture);
+            queue.submit([commands.finish()]);
         }
-        queue.submit([commands.finish()]);
     }
     pub fn set(&mut self, number: u32, texture: wgpu::Texture) {
         self.all

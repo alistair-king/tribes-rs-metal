@@ -281,7 +281,7 @@ impl Scene {
             .iter()
             .map(|material| self.picture(vm, feed, &material.name))
             .collect();
-        let mut vertices = Vec::new();
+        let mut by_picture = vec![Vec::new(); textures.len()];
         let tiles = ground.edge / TILE;
         for start in 0..tiles.pow(2) {
             let (left, low) = (start % tiles * TILE, start / tiles * TILE);
@@ -330,12 +330,29 @@ impl Scene {
             if heights[0] > heights[1] {
                 continue;
             }
-            let mut parts = Vec::new();
-            for (texture, group) in textures.iter().zip(groups) {
-                if group.is_empty() {
-                    continue;
+            for (all, group) in by_picture.iter_mut().zip(groups) {
+                if !group.is_empty() {
+                    all.push((self.ground.len(), group));
                 }
-                parts.push(Part {
+            }
+            let half = TILE as f32 * ground.square * 0.5;
+            let rise = (heights[1] - heights[0]) * 0.5;
+            self.ground.push(Tile {
+                center: [
+                    left as f32 * ground.square + half,
+                    low as f32 * ground.square + half,
+                    heights[0] + rise,
+                ],
+                radius: (half * half * 2. + rise * rise).sqrt(),
+                parts: Vec::new(),
+            });
+        }
+        // What has the same picture lies together, so that one draw is enough
+        // for neighbours.
+        let mut vertices = Vec::new();
+        for (texture, groups) in textures.iter().zip(by_picture) {
+            for (tile, group) in groups {
+                self.ground[tile].parts.push(Part {
                     first: vertices.len() as u32,
                     count: group.len() as u32,
                     look: Draw {
@@ -347,17 +364,6 @@ impl Scene {
                 });
                 vertices.extend(group);
             }
-            let half = TILE as f32 * ground.square * 0.5;
-            let rise = (heights[1] - heights[0]) * 0.5;
-            self.ground.push(Tile {
-                center: [
-                    left as f32 * ground.square + half,
-                    low as f32 * ground.square + half,
-                    heights[0] + rise,
-                ],
-                radius: (half * half * 2. + rise * rise).sqrt(),
-                parts,
-            });
         }
         self.ground_buffer = self.buffer(feed, vertices);
         Ok(())
@@ -668,28 +674,30 @@ impl Scene {
         self.draw_sky(feed, eye.position);
         let mut draws = Vec::new();
         for corner in &self.copies {
-            for tile in &self.ground {
-                if sight
-                    .see(matrix::add(*corner, tile.center), tile.radius)
-                    .is_none()
-                {
-                    continue;
-                }
-                let place = draw::place(
-                    Transform {
-                        position: *corner,
-                        rotation: matrix::IDENTITY,
-                    },
-                    [1.; 3],
-                );
-                draws.extend(tile.parts.iter().map(|part| Draw {
-                    buffer: self.ground_buffer,
-                    first: part.first,
-                    count: part.count,
-                    place,
-                    ..part.look
-                }));
-            }
+            let sees = |tile: &&Tile| {
+                let center = matrix::add(*corner, tile.center);
+                sight.see(center, tile.radius).is_some()
+            };
+            let tiles = self.ground.iter().filter(sees);
+            let mut parts: Vec<_> = tiles.flat_map(|tile| &tile.parts).collect();
+            parts.sort_by_key(|part| part.first);
+            let is_next = |a: &&Part, b: &&Part| {
+                a.first + a.count == b.first && a.look.texture == b.look.texture
+            };
+            let place = draw::place(
+                Transform {
+                    position: *corner,
+                    rotation: matrix::IDENTITY,
+                },
+                [1.; 3],
+            );
+            draws.extend(parts.chunk_by(is_next).map(|parts| Draw {
+                buffer: self.ground_buffer,
+                first: parts[0].first,
+                count: parts.iter().map(|part| part.count).sum(),
+                place,
+                ..parts[0].look
+            }));
         }
         let mut see_through = Vec::new();
         self.show(&self.things, &sight, &mut draws, &mut see_through);

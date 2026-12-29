@@ -7,7 +7,7 @@ use crate::{
     vfs::Vfs,
     vm::to_bytes,
 };
-use std::{collections::HashMap, io, rc::Rc};
+use std::{collections::HashMap, io, path::Path, rc::Rc};
 
 /// Between a letter and the bytes of a font file.
 const TABLE: usize = 60;
@@ -50,6 +50,14 @@ impl Font {
     pub fn width_of(&self, letters: &[u8]) -> i32 {
         letters.iter().map(|letter| self.step(*letter)).sum()
     }
+}
+
+/// What is behind the menu, for a page that opens before the game does.
+pub fn background(game: &Path, user: &Path) -> io::Result<Picture> {
+    let mut files = Vfs::open(game, user)?;
+    files.mount_volume("Shell.vol")?;
+    let palettes = Palettes::read(&files.read(super::paint::PALETTE)?)?;
+    Ok(palette::picture(&files.read("DarkLogo.bmp")?, &palettes)?.0)
 }
 
 /// What the graphics card already has.
