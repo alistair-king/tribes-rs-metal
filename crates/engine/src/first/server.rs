@@ -2,7 +2,7 @@
 //! `console.cs` and `server.cs` decide what happens.
 use super::{
     client::{self, Client, Objectives},
-    functions, observer,
+    functions, net, observer,
     player::TICK,
     space,
     world::World,
@@ -123,7 +123,11 @@ pub(super) fn register(vm: &mut Vm<World>) {
         vm.register("", name, 0, usize::MAX, |_, _| ().into());
     }
     vm.register("Net", "kick", 1, 2, |vm, a| {
-        client::leave(vm, to_int(&a[0]));
+        let id = to_int(&a[0]);
+        let reason = a.get(1).map(|reason| reason.to_string());
+        let reason = reason.unwrap_or("You were kicked from the game.".into());
+        vm.host.net.farewells.insert(id, reason);
+        client::leave(vm, id);
         ().into()
     });
     // This server stays on this computer, so it needs no list of servers.
@@ -139,9 +143,11 @@ pub(super) fn pass_time(vm: &mut Vm<World>) {
 /// Let time pass, one step after the other.
 pub fn advance(vm: &mut Vm<World>, seconds: f64) {
     for _ in 0..(seconds / f64::from(TICK)).round() as u32 {
+        net::host::listen(vm);
         pass_time(vm);
         client::show_objects(vm);
         space::tick(vm);
         observer::tick(vm);
+        net::host::speak(vm);
     }
 }

@@ -70,7 +70,7 @@ The [notes on the original program](../original-executable.md#how-players-of-the
 
 Between the player and the server:
 
-- **`first/local.rs`**: the player's end of the connection. `connect` of the scripts works for `LOOPBACK`, this machine, and any other address answers with `TimedOut`. `step` passes calls and messages on in both directions and opens the page that the server wants (`show_page`). `act` does what an action of a key means, `steer` hands the keys to the server's player or camera, and `eye` says where to look from. Leaving runs `deleteServer`, which removes everything that the server made (`world::begin_server` and `end_server`).
+- **`first/local.rs`**: the player's end of the connection. `connect` of the scripts works for `LOOPBACK`, this machine, and for `IP:` and an address in the local network (see [below](#network)). `step` passes calls and messages on in both directions and opens the page that the server wants (`show_page`). `act` does what an action of a key means, `steer` hands the keys to the server's player or camera, and `eye` says where to look from. Leaving runs `deleteServer`, which removes everything that the server made (`world::begin_server` and `end_server`).
 - **`first/keys.rs`**: `Keys` holds the key maps that the scripts make with `newActionMap`, `bindAction` and `bindCommand`. `event` finds the binding, in the map for playing or the one for the other pages. A key that isn't bound goes to the page. For the settings, `key_of` finds the key that does something, `set_key` and `free` change it, and `save` writes the maps as a script.
 - **`first/sounds.rs`**: `Sounds` holds what plays now. Scripts start sounds with `playSound` and `playVoice`; `tick` lets them end, and `listen` works out how loud each one is and from which side. `first/sounds/watch.rs` compares objects with the tick before to find what makes a sound: animations, jets, weapons, lifts, vehicles, turrets and shots. `first/sounds/floor.rs` says what the feet stand on, which decides the sound of a step.
 
@@ -113,7 +113,26 @@ Other players go on with their last move until the next message. If they are els
 
 What is missing: the page of the commander doesn't show enemies that only the server's sensors see and that are too far away to be sent as objects. You can't pause or jump.
 
+## Network
+
+A server of the first game waits for others when its scripts make a `FearCSDelegate`. For now it only hears programs on the same computer (`Net::address`), and in tests none at all unless they say so. Both ends only ever talk to addresses in the local network (`network::is_near`).
+
+- **`first/net/line.rs`**: `Line` is one connection, without a socket. It numbers packets, says which ones arrived, repeats what must arrive, and notices silence. `ask`, `asked`, `welcome` and `refuse` are for joining, `leave` for the end. `receive` returns `Arrival`: news, the fate of our packets, and what to answer.
+- **`first/net/letter.rs`**: `Letter` is what a player says about themselves to join. `mistake` tells whether the versions fit.
+- **`first/net/packet.rs`**: what is inside. `Body` is a packet of a server, `Request` one of a player. Both can be read and written.
+- **`first/net/link.rs`**: events. `Order` puts those that arrive into the right order. `Post` keeps those that leave until they arrived, and `fill` writes as many as fit into a packet.
+- **`first/net/port.rs`**: `Port` is the socket.
+- **`first/net/host.rs`**: `Host` has a `Guest` for each player elsewhere. `listen` runs before each tick: it lets players in and does what they want, one move for each tick. `speak` runs after it.
+- **`first/net/call.rs`**: `Call` is the way to a server. A `Mirror` takes its messages from there, or from a recording. Moves are sent again until the server knows them.
+- `Pace` in **`first/net.rs`** decides when to send and how much. Both sides agree on it.
+- **`network/wire/write.rs`** and **`write/first.rs`** write single messages, the exact opposite of `wire.rs` and `wire/first.rs`.
+
+The [notes on the original program](../original-executable.md#the-network-of-the-first-tribes) describe the packets.
+
 ## Tests
+
+`first/tests/net.rs` sends packets over a line that loses up to 40 % of them, doubles and delays them, and lets two programs find each other over real sockets on this computer.
+
 
 `first/tests.rs` needs the ZIP file. It plays on Raindance in `first/tests/play.rs`: a flag taken home, a purchase at a station, things dropped and picked up, landings, explosions, areas, each weapon fired at another player, every lift and door of all missions, turrets that shoot at one team and not at the other, and vehicles that are bought, flown, crashed and left. It starts all missions as a server and lets two players join, spawn, die and come back. It reads every file of each kind, loads all missions, compares the light of the ground with the sun, checks that stations stand on floors and that players land at all 2,370 places where they can start, and saves pictures as `target/pictures/first-*.ppm`.
 

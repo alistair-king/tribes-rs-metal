@@ -159,6 +159,7 @@ impl Program {
             let places = self.vm.host.moving_places();
             let turned = local::direction(&self.vm.host);
             if self.vm.host.is_mirror {
+                self.vm.host.net.pass_time();
                 mirror::advance(&mut self.vm);
             } else {
                 local::steer(&mut self.vm);
@@ -191,7 +192,7 @@ impl Program {
     fn look(&mut self) -> Option<Aim> {
         let (_, scene) = self.scene.as_mut()?;
         let part = (self.rest / f64::from(TICK)) as f32;
-        if self.vm.host.is_mirror {
+        if mirror::is_recording(&self.vm.host) {
             local::turn_smoothly(&mut self.vm.host, self.turned, part);
         }
         let before = &self.before;

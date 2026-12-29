@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.17 — 2026-12-29
+
+### Added
+
+- The first Tribes, step 9, parts 1 and 2: our programs can connect to each other. All messages of the 15 recordings can be written again and read back the same. A player joins with `connect("IP:127.0.0.1:28001")`, and the server can refuse because of the version, the password or too many players. Lost and doubled packets don't matter, and both sides notice when the other one is gone. The server doesn't show its world to such players yet. For now, only programs on the same Mac can connect.
+
 ## 0.3.16 — 2026-12-29
 
 ### Fixed

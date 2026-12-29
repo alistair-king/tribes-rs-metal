@@ -1,4 +1,5 @@
 //! What needs the game itself.
+mod net;
 mod play;
 mod recordings;
 mod screen;

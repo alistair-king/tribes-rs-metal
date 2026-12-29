@@ -1,13 +1,18 @@
-//! A match on another server, as its messages tell it. They come from a
-//! recording. Nothing is decided here: between two messages, everything only
+//! A match on another server, as its messages tell it. They come from there or
+//! from a recording. Nothing is decided here: between two messages, everything only
 //! goes on as it probably will. Follows the original program, see
 //! `docs/original-executable.md`.
 use super::{
     client,
     collision::minus,
     local,
+    net::{
+        call::{Call, Said},
+        link::{Link, Packet},
+        packet,
+    },
     player::TICK,
-    recording::{Block, Link, Packet, Recording},
+    recording::{Block, Recording},
     server, space, vehicles,
     world::{self, World},
 };
@@ -36,12 +41,17 @@ const MARKS: usize = 128;
 /// with the next message.
 const GLIDE: u32 = 8;
 
+/// Where the messages come from.
+enum Source {
+    /// The recording, and the place of the next block in it.
+    Recording(Rc<Recording>, usize),
+    Server(Box<Call>),
+}
 pub(super) struct Mirror {
-    recording: Rc<Recording>,
-    /// The place of the next block in it.
-    at: usize,
+    source: Source,
     /// Milliseconds.
     time: f64,
+    /// The receiving side of a recording.
     link: Link,
     /// The client who sees all of this.
     own: u32,
@@ -85,12 +95,23 @@ fn play(vm: &mut Vm<World>, file: &str) {
             return;
         }
     };
+    let (own, at) = (recording.client, recording.blocks().at);
+    begin(vm, Source::Recording(recording, at), own);
+}
+/// Everything here already happened.
+pub(super) fn is_recording(world: &World) -> bool {
+    let source = world.mirror.as_ref().map(|mirror| &mirror.source);
+    matches!(source, Some(Source::Recording(..)))
+}
+/// A server elsewhere lets this player in, with this number.
+pub(super) fn join(vm: &mut Vm<World>, call: Call, client: u32) {
+    begin(vm, Source::Server(call.into()), client);
+}
+fn begin(vm: &mut Vm<World>, source: Source, own: u32) {
     world::begin_server(&mut vm.host);
     vm.host.is_mirror = true;
-    let own = recording.client;
     vm.host.mirror = Some(Box::new(Mirror {
-        at: recording.blocks().at,
-        recording,
+        source,
         time: 0.,
         link: Link::default(),
         own,
@@ -113,20 +134,88 @@ pub(super) fn advance(vm: &mut Vm<World>) {
     let Some(mut mirror) = vm.host.mirror.take() else {
         return;
     };
-    if mirror.tick(vm) {
+    if let Some(end) = mirror.tick(vm) {
+        // It has nothing more to say to a server that is gone.
+        vm.host.mirror = None;
+        local::disconnect(vm);
+        vm.eval_text(&end);
+    } else if vm.host.is_mirror {
         vm.host.mirror = Some(mirror);
     } else {
-        local::disconnect(vm);
-        vm.eval_text(FINISHED);
+        // A script ended it meanwhile.
+        mirror.leave(&vm.host);
     }
 }
 
 impl Mirror {
-    /// False at the end.
-    fn tick(&mut self, vm: &mut Vm<World>) -> bool {
+    /// At the end, returns the script for it.
+    fn tick(&mut self, vm: &mut Vm<World>) -> Option<String> {
         self.time += f64::from(TICK) * 1000.;
-        let recording = self.recording.clone();
-        let mut blocks = recording.blocks_from(self.at);
+        let end = match &self.source {
+            Source::Recording(recording, at) => {
+                let (recording, at) = (recording.clone(), *at);
+                (!self.replay(vm, &recording, at)).then(|| FINISHED.into())
+            }
+            Source::Server(_) => self.talk(vm),
+        };
+        if end.is_none() && self.is_ready {
+            self.go_on(vm);
+        }
+        end
+    }
+    /// Take what the server says, and tell it what this player does.
+    fn talk(&mut self, vm: &mut Vm<World>) -> Option<String> {
+        let now = vm.host.net.time;
+        let Source::Server(call) = &mut self.source else {
+            return None;
+        };
+        for said in call.listen(now) {
+            let end = match said {
+                Said::Packet(packet) => {
+                    self.take(vm, packet);
+                    continue;
+                }
+                Said::Welcome(_) => continue,
+                Said::Silent => "TimedOut",
+                Said::Refused(why) | Said::Dropped(why) => {
+                    vm.set_global("errorString", why);
+                    "Dropped"
+                }
+            };
+            return Some(format!("onConnection({end});"));
+        }
+        let (asked, wide) = (
+            local::asked(&mut vm.host.local),
+            local::wide(&vm.host.local),
+        );
+        let known = self.moves.known;
+        let Source::Server(call) = &mut self.source else {
+            return None;
+        };
+        for (name, args) in asked {
+            call.ask(&name, &args);
+        }
+        call.done(known);
+        // What the keys want waits, too, if the server is far behind.
+        let wish = (!call.is_full()).then(|| {
+            let wish = packet::rounded(local::wish(&mut vm.host.local));
+            call.go((wish, None));
+            wish
+        });
+        call.speak(now, wide);
+        if let Some(wish) = wish {
+            self.go(vm, wish);
+        }
+        None
+    }
+    pub fn leave(&mut self, world: &World) {
+        if let Source::Server(call) = &mut self.source {
+            call.leave(world.net.time);
+        }
+    }
+    /// False at the end.
+    fn replay(&mut self, vm: &mut Vm<World>, recording: &Recording, mut at: usize) -> bool {
+        let mut blocks = recording.blocks_from(at);
         loop {
             let Some((time, block)) = blocks.next() else {
                 return false;
@@ -134,7 +223,7 @@ impl Mirror {
             if f64::from(time) > self.time {
                 break;
             }
-            self.at = blocks.at;
+            at = blocks.at;
             match block {
                 Block::Packet(bytes) => match self.link.receive(bytes) {
                     Ok(packet) => self.take(vm, packet),
@@ -147,8 +236,8 @@ impl Mirror {
                 Block::Action(number, value) => local::perform(vm, number, value, true),
             }
         }
-        if self.is_ready {
-            self.go_on(vm);
+        if let Source::Recording(_, place) = &mut self.source {
+            *place = at;
         }
         true
     }

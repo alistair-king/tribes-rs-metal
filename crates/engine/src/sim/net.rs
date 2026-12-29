@@ -6,6 +6,7 @@ use crate::{
     network::{
         bits::{Read, Writer},
         greeting::{Greeting, Numbers, PROTOCOL},
+        is_near,
         link::{Link, Received},
         packet::Rate,
         query::Letter,
@@ -19,19 +20,10 @@ use std::{
     fs::File,
     hash::{BuildHasher, RandomState},
     io::{self, Write},
-    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    net::{Ipv4Addr, SocketAddr, UdpSocket},
     path::Path,
     rc::Rc,
 };
-
-/// Whether an address is on this Mac or in the same local network. `agreed` is
-/// the only other one we talk to.
-fn is_near(address: &SocketAddr) -> bool {
-    match address.ip() {
-        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
-        IpAddr::V6(_) => false,
-    }
-}
 
 /// Longer than any packet of the original.
 const LONGEST: usize = 1500;

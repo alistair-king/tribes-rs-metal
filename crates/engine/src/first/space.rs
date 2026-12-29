@@ -379,7 +379,9 @@ impl Space {
             } else {
                 base.wish
             };
-            self.step(&mut vm.host, *id, &mut body, &wish, &solids);
+            if !base.waits || base.control == 0 {
+                self.step(&mut vm.host, *id, &mut body, &wish, &solids);
+            }
             let player = &body.player;
             if player.damage > 0. {
                 hurt.push((*id, player.damage));

@@ -1,6 +1,9 @@
 //! What the layouts of the first Tribes need beyond the bits.
 use super::*;
 
+/// There are no datablocks of a kind.
+pub const NO_DATA: u32 = 0xff;
+
 /// A direction, always with the length 1 or, with one in front, longer.
 pub(super) fn way(bits: &mut Reader<'_>, field: &Field) -> Read<[f32; 3]> {
     if field.kind == 'x' {
@@ -44,8 +47,8 @@ impl Reading<'_, '_> {
                 let last = |name| self.record.last(name);
                 let (kind, count, index) = (last("type")?, last("count")?, last("index")?);
                 self.known.counts.insert(kind, count);
-                if index == 0xff {
-                    return Ok(()); // there are none
+                if index == NO_DATA {
+                    return Ok(());
                 }
                 self.inner("data", datablock_class(FIRST, kind)?, true)
             }
@@ -133,7 +136,7 @@ impl Reading<'_, '_> {
     }
 }
 impl Known {
-    fn data_bits(&self, kind: u32) -> usize {
+    pub(super) fn data_bits(&self, kind: u32) -> usize {
         let count = self.counts.get(&kind).copied().unwrap_or(0);
         (u32::BITS - (count + 1).leading_zeros()) as usize
     }

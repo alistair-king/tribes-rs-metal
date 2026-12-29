@@ -1,7 +1,8 @@
 //! The recordings that come with the first game.
 use super::screen::{click, failures, hold, load, menu, named, pages, wait};
 use super::*;
-use crate::first::recording::{Block, Link, Recording};
+use crate::first::net::{link::Link, packet::Body};
+use crate::first::recording::{Block, Recording};
 use crate::network::wire::Value;
 use crate::{
     draw::Game,
@@ -49,6 +50,43 @@ fn all_packets_are_read() {
         all += packets;
     }
     assert_eq!((wrong, all), (0, 39_065));
+}
+
+/// What we write of every packet is read again as the same. Most have the same
+/// bits, too. The others differ in what a record doesn't hold, such as groups
+/// that are marked as there but are empty.
+#[test]
+#[ignore = "requires the first game"]
+fn all_packets_are_written_again() {
+    let (mut same, mut all) = (0, 0);
+    for (number, recording) in recordings() {
+        let [mut first, mut ours, mut again] = [0; 3].map(|_| Link::default().known);
+        for (time, block) in recording.blocks() {
+            let Block::Packet(bytes) = block else {
+                continue;
+            };
+            let body = Body::read(bytes, &mut first).unwrap();
+            let written = body.write(&mut ours);
+            let written = written.unwrap_or_else(|e| panic!("{number} at {time}: {e}"));
+            let read = Body::read(&written, &mut again);
+            let read = read.unwrap_or_else(|e| panic!("{number} at {time}: {e}"));
+            differs(&body, &read, &format!("{number} at {time}"));
+            all += 1;
+            let end = bytes.len() - 1;
+            same += usize::from(written.len() == bytes.len() && written[..end] == bytes[..end]);
+        }
+    }
+    println!("OUT {same} of {all} have the same bits");
+    assert!(same * 100 > all * 85);
+}
+fn differs(a: &Body, b: &Body, place: &str) {
+    if a == b {
+        return;
+    }
+    let [a, b] = [a, b].map(|body| format!("{body:#?}"));
+    let mut lines = a.lines().zip(b.lines()).enumerate();
+    let (line, (a, b)) = lines.find(|(_, (a, b))| a != b).unwrap();
+    panic!("{place}, line {line}: {a} became {b}");
 }
 
 /// The servers in the recordings ran nearly the same scripts as ours, so the

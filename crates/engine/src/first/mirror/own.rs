@@ -20,7 +20,7 @@ const INVENTORY: i64 = 4;
 pub(super) struct Moves {
     waiting: VecDeque<Move>,
     /// How many it knows.
-    known: u32,
+    pub known: u32,
     /// The object that they move.
     pub control: Option<u32>,
 }
@@ -64,7 +64,9 @@ impl Mirror {
         }
     }
     pub(super) fn view(&mut self, vm: &mut Vm<World>, record: &Record) {
+        // An original server says -1 before the first move.
         let known = record.int("acknowledged").unwrap_or(0) as u32;
+        let known = if known == u32::MAX { 0 } else { known };
         while self.moves.known < known && self.moves.waiting.pop_front().is_some() {
             self.moves.known += 1;
         }

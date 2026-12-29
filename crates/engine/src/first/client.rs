@@ -4,6 +4,7 @@ use super::{
     functions::{id_text, text_of, truth, FAILED},
     inventory, local, observer,
     player::Move,
+    space,
     world::{self, Fields, World, MANAGER},
 };
 use crate::vm::{number::to_int, Creation, Native, Objects, Value, Vm};
@@ -416,12 +417,12 @@ pub(super) fn ask(vm: &mut Vm<World>, args: &[Rc<str>]) -> Value {
 /// A player joins from this computer and gets everything at once. Returns the
 /// number of the client.
 pub fn join(vm: &mut Vm<World>, person: Person) -> u32 {
-    let id = arrive(vm, person);
+    let id = arrive(vm, person, local::HERE);
     remote(vm, id, "DataFinished", &[]);
     show_objects(vm);
     id
 }
-pub(super) fn arrive(vm: &mut Vm<World>, person: Person) -> u32 {
+pub(super) fn arrive(vm: &mut Vm<World>, person: Person, address: &str) -> u32 {
     let id = free_id(&vm.host);
     let request = Creation {
         class: "ObserverCamera",
@@ -435,7 +436,7 @@ pub(super) fn arrive(vm: &mut Vm<World>, person: Person) -> u32 {
     let client = Client {
         id,
         person,
-        address: "LOOPBACK".into(),
+        address: address.into(),
         team: -1,
         skin: "base".into(),
         camera,
@@ -476,7 +477,34 @@ pub fn steer(vm: &mut Vm<World>, client: u32, wish: Move) {
     let controlled = vm.host.server.client_by_id(client).and_then(|c| c.control);
     let base = controlled.and_then(|id| vm.host.base_mut(id));
     if let Some(base) = base {
-        base.wish = wish;
+        (base.wish, base.waits) = (wish, false);
+    }
+}
+/// A player steers a camera instead of a body.
+pub(super) fn watches(world: &World, client: u32) -> bool {
+    let steered = world.server.client_by_id(client).and_then(|c| c.control);
+    steered.is_some_and(|id| world.is_a(id, "ObserverCamera"))
+}
+/// Do at once what the player wants in this tick, and have time for another
+/// move.
+pub(super) fn hurry(vm: &mut Vm<World>, client: u32) {
+    let steered = vm.host.server.client_by_id(client).and_then(|c| c.control);
+    let body = steered.filter(|id| vm.host.is_a(*id, "Player"));
+    if let Some(id) = body.filter(|id| !vm.host.base(*id).unwrap().gear.is_dead()) {
+        let wish = vm.host.base(id).unwrap().wish;
+        space::guess(vm, id, &wish);
+    }
+}
+/// The moves of a player elsewhere didn't come in time. What they steer waits
+/// for them.
+pub(super) fn hold(world: &mut World, client: u32, waits: bool) {
+    let steered = world.server.client_by_id(client).and_then(|c| c.control);
+    if let Some(base) = steered.and_then(|id| world.base_mut(id)) {
+        if waits {
+            base.waits = true;
+            // Whoever watches, and turrets, need no moves to go on.
+            (base.wish.turn, base.wish.way) = ([0.; 2], [0.; 2]);
+        }
     }
 }
 /// Programs of players on this computer see all objects at once.

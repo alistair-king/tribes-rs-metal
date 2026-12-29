@@ -402,6 +402,20 @@ If ground or a building is behind the object, the camera comes closer, so that 2
 
 [network-evidence.md](network-evidence.md#recordings-of-the-first-tribes) describes the files and how well the result fits.
 
+## The network of the first Tribes
+
+Read from the program: sending `0x58bbf4`, receiving `0x58bec0`, confirmations `0x58bb10`, silence `0x58c6a4`. Bits count from the lowest one of each byte.
+
+- **Head of a packet:** a bit that is 1 within a connection, one bit of the connection's key, 9 bits with the number of the packet, 5 bits with the last of the other side's reports that arrived, then ranges of packets that arrived (3 bits for the length, 5 for the start), three zero bits, and 5 bits for the kind. It ends on a whole byte.
+- **Kinds:** 0 data, 2 leave, 3 ask, 4 welcome, 5 refuse, 7 "are you there?", 16 only confirms. 8 is added to what is sent again. Kinds 2 to 5 have the whole key (32 bits) after the head. 2 and 5 also have a reason as text.
+- **Numbers:** a packet has to be at most 30 after the last one. Those in between count as lost. A side that has 30 packets on their way waits.
+- **Silence:** after 3 seconds it asks, then after 3 seconds more each time. After 15 questions, 48 seconds, the other side is gone.
+- **Joining** (`0x42a9b4`, checked in `0x42ab84`): the version of the messages (1, in 16 bits), then texts: `Tribes`, `1.0`, the password, and `PCFG::Name`, `Gender`, `Voice` and `SkinBase`. Of the version `1.0` only the part before the point counts. The server refuses with one of "Wrong packet version.", "Wrong game type.", "Wrong game version.", "Wrong password." and "Server is full.", in this order. Its welcome has the number of the client and its own.
+- **Names** have up to 16 letters. `\`, `"`, `~` and everything outside of ASCII become `*`. If someone has the name, it gets `.1` and so on.
+- **Inside of a packet** (`0x550348`, `0x5506d0`): the sender's pause and size, if they changed, and those that it wants from the other side. Then events, the player's part, and the objects, each only if there is any. `$pref::PacketRate` is between 1 and 30 (10), `$pref::PacketSize` between 100 and 450 bytes (200).
+- **The player's part to the server** (`0x405cb0`, `0x405e70`): how wide the player sees, the number of the first move, and up to 30 moves that the server hasn't confirmed. Each move only says what differs from the one before.
+- **The server** skips moves that it has, does one for each 32 ms, and tells how many it did.
+
 ## How players of the first Tribes move
 
 This part is about `Tribes.exe` of the first game (1998), not about Tribes 2. Addresses are those of the program in `tribes_fullgame.zip`. Values in *italics* come from the data block in `ArmorData.cs`. Gravity is `contGravity` of the mission.

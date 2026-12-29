@@ -7,6 +7,10 @@ use super::{
     functions::id_text,
     keys::{self, Keys},
     mirror,
+    net::{
+        self,
+        call::{Call, Said},
+    },
     player::{Move, TICK},
     ray, screen,
     world::{self, World, MANAGER},
@@ -14,6 +18,7 @@ use super::{
 use crate::{
     draw::{Event, Kind, SHIFT},
     matrix::{self, Transform},
+    network::is_near,
     vm::{number::to_int, Native, Vm},
 };
 use std::{
@@ -22,7 +27,7 @@ use std::{
 };
 
 /// The start of the address of a server in the same program.
-const HERE: &str = "LOOPBACK";
+pub(super) const HERE: &str = "LOOPBACK";
 /// Metres behind the player to look from outside.
 const BEHIND: f32 = 5.;
 /// The pages of a match, by the numbers of the scripts.
@@ -62,6 +67,8 @@ pub(super) mod action {
     pub const MENU_PAGE: u32 = 220_203;
 }
 
+type Asked = Vec<(Rc<str>, Vec<Rc<str>>)>;
+
 #[derive(Default)]
 pub(super) struct Local {
     pub keys: Keys,
@@ -71,7 +78,7 @@ pub(super) struct Local {
     /// The server says that the player just arrived. Its time goes on.
     arrives: bool,
     /// Calls to the server that wait.
-    asked: Vec<(Rc<str>, Vec<Rc<str>>)>,
+    asked: Asked,
     /// The page of the match that is open.
     page: Option<i32>,
     /// Pages of the menu are open while the match goes on.
@@ -190,9 +197,7 @@ pub(super) const TABLE: &[(&str, usize, usize, Native<World>)] = &[
         if start.eq_ignore_ascii_case(HERE) {
             vm.host.local.connects = true;
         } else {
-            // Step 9 of the plan brings other servers.
-            let script = "onConnection(TimedOut);".into();
-            vm.host.server.schedule(&script, 0., 0);
+            call(vm, &a[0]);
         }
         "True".into()
     }),
@@ -231,7 +236,47 @@ pub(super) const TABLE: &[(&str, usize, usize, Native<World>)] = &[
         "True".into()
     }),
 ];
+/// Ask another server to let this player in.
+fn call(vm: &mut Vm<World>, address: &str) {
+    disconnect(vm);
+    let call = match net::parse(address) {
+        Some(to) if is_near(&to) => Call::begin(vm, to).map_err(|e| e.to_string()),
+        Some(_) => Err("Only servers in the local network can be joined.".into()),
+        None => Err(format!("{address} is not an address.")),
+    };
+    match call {
+        Ok(call) => vm.host.net.call = Some(call.into()),
+        Err(e) => {
+            vm.set_global("errorString", e);
+            let script = "onConnection(Rejected);".into();
+            vm.host.server.schedule(&script, 0., 0);
+        }
+    }
+}
+/// Hear whether another server lets this player in.
+fn hear(vm: &mut Vm<World>) {
+    let Some(mut call) = vm.host.net.call.take() else {
+        return;
+    };
+    let said = call.listen(vm.host.net.time);
+    let Some(said) = said.into_iter().next() else {
+        vm.host.net.call = Some(call);
+        return;
+    };
+    let news = match said {
+        Said::Welcome(client) => return mirror::join(vm, *call, client),
+        Said::Refused(why) | Said::Dropped(why) => {
+            vm.set_global("errorString", why);
+            "Rejected"
+        }
+        _ => "TimedOut",
+    };
+    vm.call("onConnection", &[news.into()]);
+}
 pub(super) fn disconnect(vm: &mut Vm<World>) {
+    if let Some(mut call) = vm.host.net.call.take() {
+        call.leave(vm.host.net.time);
+    }
     if vm.host.is_mirror {
         world::end_server(vm);
     } else if let Some(id) = vm.host.local.client {
@@ -276,7 +321,7 @@ pub(super) fn register(vm: &mut Vm<World>) {
 /// An action of a key or of the mouse.
 pub(super) fn act(vm: &mut Vm<World>, number: u32, value: f32) {
     // Someone else plays in a recording.
-    let is_playing = vm.host.local.is_playing() && !vm.host.is_mirror;
+    let is_playing = vm.host.local.is_playing() && !mirror::is_recording(&vm.host);
     perform(vm, number, value, is_playing);
 }
 pub(super) fn perform(vm: &mut Vm<World>, number: u32, value: f32, is_playing: bool) {
@@ -326,7 +371,8 @@ pub(super) fn perform(vm: &mut Vm<World>, number: u32, value: f32, is_playing: b
         action::FIRE | action::HOLD_FIRE => {
             held.fire = number == action::FIRE;
             let is_down = held.fire;
-            if let Some(id) = local.client.filter(|id| watches(&vm.host, *id)) {
+            let own = local.client.filter(|_| !vm.host.is_mirror);
+            if let Some(id) = own.filter(|id| client::watches(&vm.host, *id)) {
                 client::watcher_fires(vm, id, is_down);
             }
         }
@@ -346,12 +392,6 @@ pub(super) fn perform(vm: &mut Vm<World>, number: u32, value: f32, is_playing: b
         action::TURN_RIGHT => held.turning[3] = value,
         _ => {}
     }
-}
-/// The player steers a camera instead of a body.
-fn watches(world: &World, client: u32) -> bool {
-    let client = world.server.client_by_id(client);
-    let steered = client.and_then(|client| client.control);
-    steered.is_some_and(|id| world.is_a(id, "ObserverCamera"))
 }
 /// No key is held any more.
 pub(super) fn let_go(vm: &mut Vm<World>) {
@@ -406,21 +446,32 @@ fn takes_key(vm: &mut Vm<World>, event: &Event) -> bool {
 
 /// Tell the server what the keys want in the next tick.
 pub(super) fn steer(vm: &mut Vm<World>) {
-    let Some(client) = vm.host.local.client else {
-        return;
-    };
-    let held = &mut vm.host.local.held;
+    if let Some(client) = vm.host.local.client {
+        let wish = wish(&mut vm.host.local);
+        client::steer(vm, client, wish);
+    }
+}
+/// What the keys want in the next tick.
+pub(super) fn wish(local: &mut Local) -> Move {
+    let held = &mut local.held;
     let [up, down, left, right] = held.turning;
     let turn = std::mem::take(&mut held.turn);
-    let wish = Move {
+    Move {
         way: [held.right - held.left, held.ahead - held.back],
         turn: [turn[0] + left - right, turn[1] + up - down],
         jet: held.jet,
         jump: std::mem::take(&mut held.jump),
         crouch: held.crouch,
         fire: held.fire,
-    };
-    client::steer(vm, client, wish);
+    }
+}
+/// Calls to the server that wait.
+pub(super) fn asked(local: &mut Local) -> Asked {
+    std::mem::take(&mut local.asked)
+}
+/// Degrees that the player sees from side to side.
+pub(super) fn wide(local: &Local) -> f32 {
+    local.zoom.angle(local.time)
 }
 /// What the player steers, and how far it is turned to the left and up.
 pub(super) fn direction(world: &World) -> Option<(u32, [f32; 2])> {
@@ -444,9 +495,7 @@ pub(super) fn turn_smoothly(world: &mut World, before: Option<(u32, [f32; 2])>, 
 /// What the player sees. `place` knows better where things are between
 /// two ticks.
 pub(super) fn eye(world: &World, place: impl Fn(u32) -> Option<Transform>) -> Option<Aim> {
-    let wide = (world.local.zoom.angle(world.local.time) * 0.5)
-        .to_radians()
-        .tan();
+    let wide = (wide(&world.local) * 0.5).to_radians().tan();
     let client = world.server.client_by_id(world.local.client?)?;
     let id = client.control?;
     let base = world.base(id)?;
@@ -479,12 +528,13 @@ pub(super) fn step(vm: &mut Vm<World>) {
     if std::mem::take(&mut vm.host.local.connects) {
         arrive(vm);
     }
+    hear(vm);
     let Some(id) = vm.host.local.client else {
         return;
     };
     vm.host.local.time += f64::from(TICK);
     vm.host.local.timer += f64::from(TICK);
-    for (name, args) in std::mem::take(&mut vm.host.local.asked) {
+    for (name, args) in asked(&mut vm.host.local) {
         // A recording doesn't answer.
         if !vm.host.is_mirror {
             client::remote(vm, id, &name, &args);
@@ -515,7 +565,7 @@ fn arrive(vm: &mut Vm<World>) {
         is_female: text("Gender").eq_ignore_ascii_case("FEMALE"),
         voice: text("Voice"),
     };
-    let id = client::arrive(vm, person);
+    let id = client::arrive(vm, person, HERE);
     begin(vm, id);
     // The data blocks are here already.
     vm.call("dataGotBlock", &["".into(), "1".into()]);

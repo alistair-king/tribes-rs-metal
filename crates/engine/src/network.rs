@@ -10,8 +10,17 @@ pub mod query;
 pub mod recording;
 pub mod wire;
 use bits::{Reader, Writer};
+use std::net::{IpAddr, SocketAddr};
 
 pub const MOVE_MS: u32 = 32;
+
+/// Whether an address is on this Mac or in the same local network.
+pub fn is_near(address: &SocketAddr) -> bool {
+    match address.ip() {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        IpAddr::V6(_) => false,
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sample {

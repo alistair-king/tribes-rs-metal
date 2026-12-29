@@ -71,7 +71,12 @@ Readers return the types that drawing and collision already use. Code of the two
 - [x] 8. **Recordings.** *Check:* the 15 supplied recordings are read to the last bit, as for Tribes 2. Approved on 29 December 2026.
   - [x] 1. **Read them.** *Check:* the one of step 8, and the values of the datablocks agree with the scripts.
   - [x] 2. **Play them.** *Check:* all 15 play to their end from the original menu, without errors.
-- [ ] 9. **Playing with others.** Only after step 8, and first only between our own programs on this Mac.
+- [ ] 9. **Playing with others.** First only between our own programs on this Mac. Approved on 29 December 2026. Servers of other people are not contacted: that needs the permission of their owner and a new approval. The messages are those of the original, as far as its program and the recordings show them. In five parts:
+  - [x] 1. **Writing messages.** The other half of the reader from step 8. *Check:* all messages of the 15 recordings are written again, and read back the same.
+  - [x] 2. **The connection.** Joining, numbers and confirmations, lost and doubled packets, silence, leaving. *Check:* two ends talk over a line that loses, doubles and mixes up packets, and nothing important is missing. A wrong version, a wrong password and a full server are refused.
+  - [ ] 3. **What the server tells each player.** Datablocks, players, scores and objects. *Check:* on every mission, what arrives is what the server has.
+  - [ ] 4. **Playing.** Moves go to the server; the own player goes on at once and is corrected. *Check:* a second program joins from the original menu, walks, shoots, takes a flag, sees the next mission, and leaves.
+  - [ ] 5. **Servers.** A server without a window, and finding servers on the local network. *Check:* start one from the command line, find it in the original list and join it.
 
 Each step ends with all tests, for both games, and a commit. Step 3 is the first point where there is something to see, and step 5 the first where it is a game.
 
@@ -97,6 +102,8 @@ Each step ends with all tests, for both games, and a commit. Step 3 is the first
 - **Weapons.** The rules are in [the notes on the program](../../docs/original-executable.md#weapons-of-the-first-tribes). The tests fire each weapon at another player and compare the damage, the kind of damage and who gets the credit with the data blocks. What they look like is in [another part of the notes](../../docs/original-executable.md#shots-and-explosions-of-the-first-tribes).
 - **Turrets, sensors, lifts and vehicles.** The rules are in the notes on the program, for [lifts and doors](../../docs/original-executable.md#lifts-and-doors-of-the-first-tribes), [sensors and turrets](../../docs/original-executable.md#sensors-and-turrets-of-the-first-tribes) and [vehicles](../../docs/original-executable.md#vehicles-of-the-first-tribes). On a mission the plasma, ELF, rocket and indoor turrets hurt an enemy, and leave their own team and anyone alone while they are switched off. Vehicles are bought at a station of Raindance. The box around a vehicle doesn't turn with it yet.
 - **Not compared with the original yet.** Joining goes by our reading of the program and by its scripts. Nobody ran the original server next to ours.
+- **Writing messages.** All 39,065 packets of the recordings are written again and read back the same, 88 % of them bit for bit. In the others, only bits without a meaning differ, such as an empty list that could also be left out.
+- **The connection.** With 0, 10 and 40 % of the packets lost, both ends agree on which ones arrived. Two programs on this Mac join, get refused, leave, and throw each other out over real sockets.
 - **Left out so far.** Lamps that a mission adds (`SimLight`), snow and rain, stars, the lens flare, flying debris, shadows, marks of bullets, and the shield around a player that is hit.
 
 ## Risks

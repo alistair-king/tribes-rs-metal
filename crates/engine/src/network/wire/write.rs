@@ -4,6 +4,8 @@
 use super::*;
 use crate::network::bits::Writer;
 
+mod first;
+
 /// Write one thing with its layout. Its fields must be in the table's order.
 /// Fields with a `?` may be left out.
 pub fn write(bits: &mut Writer, known: &mut Known, record: &Record, new: bool) -> Read<()> {
@@ -129,6 +131,9 @@ impl Writing<'_> {
                     } else {
                         Starts::No
                     }
+                }
+                Step::Code(code) if self.known.protocol == FIRST => {
+                    self.starts_first(code, at, slot)
                 }
                 Step::Code("lights") => Starts::Later,
                 Step::Code("strings") if *name != "known" => Starts::Later,
@@ -265,6 +270,7 @@ impl Writing<'_> {
             ('N', Value::Tag(n)) => bits.int(*n, texts),
             ('S', Value::Text(text)) => bits.text(text),
             ('n', Value::Place(way)) => bits.direction(*way, width),
+            ('x' | 'v' | 'r', Value::Place(way)) => first::way(bits, field, *way),
             ('P', Value::Place(place)) => bits.near(*place, origin, 0.01),
             ('Q', Value::Place(place)) => bits.near(*place, origin, 0.5),
             ('O', Value::Place(place)) => {
@@ -311,6 +317,9 @@ impl Writing<'_> {
     }
     fn code(&mut self, name: &'static str) -> Read<()> {
         let protocol = self.known.protocol;
+        if protocol == FIRST && name != "slot" {
+            return self.first(name);
+        }
         match name {
             "slot" => {
                 self.number(name)?;

@@ -83,6 +83,7 @@ pub struct World {
     pub(super) looks: HashMap<String, Rc<space::Look>>,
     pub(super) effects: super::effects::Effects,
     pub(super) sounds: super::sounds::Sounds,
+    pub(super) net: super::net::Net,
     pub(super) solids: Option<Rc<collision::Solids>>,
     /// Something that players can run into is new, gone or somewhere else.
     pub(super) is_changed: bool,
@@ -152,6 +153,8 @@ pub(super) struct Base {
     pub body: Option<Box<space::Body>>,
     /// What the keys of the player who steers it want.
     pub wish: Move,
+    /// The player who steers it is behind, so it doesn't move.
+    pub waits: bool,
     /// The teams that see it, one bit for each.
     pub seen_by: u32,
     /// Something near it jams sensors.
@@ -473,8 +476,17 @@ impl Objects for World {
             return Some(id);
         }
         world.last = world.last.max(FIRST_OBJECT - 1) + 1;
-        world.objects.insert(world.last, object);
-        Some(world.last)
+        let id = world.last;
+        world.objects.insert(id, object);
+        // The arguments are kinds of networks, each with a port.
+        if request.class.eq_ignore_ascii_case("FearCSDelegate") {
+            let mut pairs = request.args.windows(2);
+            if let Some(pair) = pairs.find(|pair| pair[0].eq_ignore_ascii_case("IP")) {
+                let port = pair[1].clone();
+                super::net::host::open(vm, &port);
+            }
+        }
+        Some(id)
     }
     fn add(vm: &mut Vm<Self>, id: u32, group: Option<u32>) -> bool {
         if id >= FIRST_DATA {
@@ -588,6 +600,10 @@ pub(super) fn begin_server(world: &mut World) {
 /// It ends with all that it had. No script sees that.
 pub(super) fn end_server(vm: &mut Vm<World>) {
     let world = &mut vm.host;
+    super::net::host::close(world);
+    if let Some(mut mirror) = world.mirror.take() {
+        mirror.leave(world);
+    }
     let Some(before) = world.before_server.take() else {
         return;
     };

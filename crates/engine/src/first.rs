@@ -17,6 +17,7 @@ pub(crate) mod lzh;
 pub(crate) mod materials;
 mod mirror;
 mod moving;
+pub mod net;
 mod observer;
 pub mod palette;
 pub mod player;

@@ -154,6 +154,14 @@ impl Writer {
     pub fn share_text(&mut self) {
         self.before = Some(Vec::new());
     }
+    /// Take back what was written after this place.
+    pub fn back_to(&mut self, pos: usize) {
+        self.pos = pos;
+        self.bytes.truncate(pos.div_ceil(8));
+        if let Some(last) = self.bytes.last_mut().filter(|_| !pos.is_multiple_of(8)) {
+            *last &= (1 << (pos % 8)) - 1;
+        }
+    }
     pub fn int(&mut self, value: u32, width: usize) {
         self.bytes.resize((self.pos + width).div_ceil(8), 0);
         for i in 0..width {
@@ -171,7 +179,9 @@ impl Writer {
     }
     pub fn part(&mut self, value: f64, width: usize) {
         let steps = value.clamp(0., 1.) * f64::from(most(width));
-        self.int((steps + NUDGE) as u32, width);
+        // So fine steps are beyond what these numbers can tell apart.
+        let nudge = if width > 16 { 0.5 } else { NUDGE };
+        self.int((steps + nudge) as u32, width);
     }
     pub fn both(&mut self, value: f64, width: usize) {
         self.part((value + 1.) / 2., width);
