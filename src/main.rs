@@ -6,7 +6,7 @@ use std::{
 };
 use tribes_engine::{
     boot,
-    first::{self, program::Program, unpack, viewer::Viewer, world},
+    first::{self, program::Program, server, unpack, viewer::Viewer, world},
     install,
     network::recording::{self, Block, Recording},
     play::Play,
@@ -29,6 +29,8 @@ Usage: tribes [game] [options]     play in a window
        tribes first [options]      open the menu of the first Tribes
        tribes first missions       list its missions
        tribes first MISSION        walk through one of them
+       tribes first -dedicated MISSION
+                                   run a server for others in the local network
 
 Options of the original game, among others:
   -mission NAME TYPE   skip the menu, such as -mission Katabatic CTF
@@ -62,7 +64,16 @@ fn start() -> io::Result<()> {
         Some("first") => match &args[1..] {
             [command] if command == "missions" => list_first_missions(),
             [mission] if !mission.starts_with('-') => explore(mission),
-            options if options.iter().all(|option| option.starts_with('-')) => play_first(options),
+            [option, mission, others @ ..] if option == "-dedicated" => {
+                serve_first(mission, others)
+            }
+            options
+                if options
+                    .first()
+                    .is_none_or(|first| first.starts_with(['-', '+'])) =>
+            {
+                play_first(options)
+            }
             _ => Err(io::Error::other(HELP)),
         },
         Some("help" | "-h" | "--help") => {
@@ -137,6 +148,18 @@ fn play_first(options: &[String]) -> io::Result<()> {
     let result = tribes_mac::run("Tribes", &mut program);
     program.close();
     result
+}
+/// Run a server of the first game without a window.
+fn serve_first(mission: &str, options: &[String]) -> io::Result<()> {
+    let options: Vec<_> = options.iter().map(String::as_str).collect();
+    let mut vm = server::host(&first_game()?, Path::new(FIRST_USER), mission, &options)?;
+    for (_, line) in &vm.console {
+        println!("{line}");
+    }
+    vm.echo = true;
+    eprintln!("The server runs until you press Ctrl+C.");
+    server::keep_running(&mut vm);
+    Ok(())
 }
 /// Walk through a mission of the first game, or look at it from the air.
 fn explore(mission: &str) -> io::Result<()> {

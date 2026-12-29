@@ -78,10 +78,15 @@ pub fn boot(
 }
 /// Run a server in real time and without a window, until scripts quit.
 pub fn run_server(vm: &mut Vm<Sim>) {
-    let tick = Duration::from_millis(TICK.into());
-    let mut due = Instant::now();
-    while !vm.host.quit {
+    keep_time(Duration::from_millis(TICK.into()), || {
         vm.tick();
+        !vm.host.quit
+    });
+}
+/// Do something once in every tick, as long as it wants to go on.
+pub fn keep_time(tick: Duration, mut step: impl FnMut() -> bool) {
+    let mut due = Instant::now();
+    while step() {
         due += tick;
         let now = Instant::now();
         if now > due + LONGEST_DELAY {

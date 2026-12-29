@@ -3,10 +3,10 @@ use crate::network::bits::{Read, Reader, Writer};
 use crate::vm::{from_bytes, to_bytes};
 
 /// Of the messages.
-const VERSION: u32 = 1;
-const GAME: &str = "Tribes";
+pub const VERSION: u32 = 1;
+pub const GAME: &str = "Tribes";
 /// Before the first point, both sides need the same.
-const RELEASE: &str = "1.0";
+pub const RELEASE: &str = "1.0";
 const LONGEST_NAME: usize = 16;
 
 #[derive(Clone, Debug, Default, PartialEq)]

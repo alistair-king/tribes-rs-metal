@@ -3,7 +3,7 @@ use super::line::LONGEST;
 use crate::network::is_near;
 use std::{
     io,
-    net::{Ipv4Addr, SocketAddr, UdpSocket},
+    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
 };
 
 /// Packets to look at in one tick.
@@ -16,6 +16,16 @@ impl Port {
         let socket = UdpSocket::bind((address, port))?;
         socket.set_nonblocking(true)?;
         Ok(Self(socket))
+    }
+    /// Only possible with an address of this computer.
+    pub fn open_at(address: IpAddr) -> io::Result<UdpSocket> {
+        UdpSocket::bind((address, 0))
+    }
+    /// Send something to everybody in the local network.
+    pub fn shout(&self, port: u16, bytes: &[u8]) {
+        if self.0.set_broadcast(true).is_ok() {
+            let _ = self.0.send_to(bytes, (Ipv4Addr::BROADCAST, port));
+        }
     }
     #[cfg(test)]
     pub fn address(&self) -> Option<SocketAddr> {

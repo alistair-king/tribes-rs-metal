@@ -3,7 +3,7 @@ use super::{
     art::{Art, Font, Sprite},
     input,
     lists::{self, EDGE, LINE},
-    map, markup,
+    map, markup, server_info, servers,
     settings::{self, ITEM, KEY},
     shop, Rect, BUTTON, MASTERS,
 };
@@ -349,6 +349,8 @@ impl Painter<'_> {
             KEY => self.key(id, area),
             ITEM => self.item(id, area),
             MASTERS => self.masters(id, area),
+            servers::SERVERS => self.servers(id, area),
+            server_info::INFO => self.server_info(id, area),
             _ if control.is_formatted() => self.formatted(id, area),
             _ if control.is_text_list() => self.text_list(id, area),
             _ if control.is_combo() => self.combo(id, area),
@@ -365,7 +367,7 @@ impl Painter<'_> {
     fn is_usable(&self, id: u32) -> bool {
         self.vm.host.screens.at(id).is_active && !self.is_behind
     }
-    fn is_over(&self, id: u32) -> bool {
+    pub(super) fn is_over(&self, id: u32) -> bool {
         let screens = &self.vm.host.screens;
         screens.over == Some(id) && screens.held.is_none_or(|held| held == id)
     }

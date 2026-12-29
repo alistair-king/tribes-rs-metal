@@ -23,13 +23,14 @@ pub mod link;
 mod news;
 pub mod packet;
 pub(super) mod port;
+pub(super) mod search;
 mod seen;
 pub(super) use port::parse;
 
 const TICK_MS: u32 = (TICK * 1000.) as u32;
 
 pub(super) struct Net {
-    /// Where others can reach this program. None keeps it to itself.
+    /// Where others can reach this program, instead of what the settings say.
     pub address: Option<Ipv4Addr>,
     /// Instead of what the settings say.
     pub port: Option<u16>,
@@ -44,6 +45,7 @@ pub(super) struct Net {
     pub heard: Vec<Heard>,
     /// This player wants to join another server.
     pub call: Option<Box<call::Call>>,
+    pub search: search::Search,
 }
 /// How long others can still hear of something that is gone, in seconds. Word
 /// of it may get lost more than once.
@@ -79,7 +81,7 @@ pub(super) enum Heard {
 impl Default for Net {
     fn default() -> Self {
         Self {
-            address: (!cfg!(test)).then_some(Ipv4Addr::LOCALHOST),
+            address: None,
             port: None,
             // Nothing arrived at 0.
             time: 1,
@@ -88,8 +90,17 @@ impl Default for Net {
             hits: HashMap::new(),
             heard: Vec::new(),
             call: None,
+            search: search::Search::default(),
         }
     }
+}
+
+/// Where others can reach this program: where `$Host::BindAddress` says, or
+/// everywhere. Tests keep to themselves if they don't say anything else.
+pub(super) fn own_address(vm: &Vm<World>) -> Option<Ipv4Addr> {
+    let wish = vm.global("Host::BindAddress").parse();
+    let usual = (!cfg!(test)).then(|| wish.unwrap_or(Ipv4Addr::UNSPECIFIED));
+    vm.host.net.address.or(usual)
 }
 
 /// When to send, and how much. Both sides agree on it.

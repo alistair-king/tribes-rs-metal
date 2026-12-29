@@ -12,6 +12,8 @@ mod lists;
 mod map;
 mod markup;
 mod paint;
+mod server_info;
+pub(super) mod servers;
 mod settings;
 pub(super) mod shop;
 
@@ -485,6 +487,7 @@ pub(super) fn show(vm: &mut Vm<World>, file: &str) -> bool {
         world::delete(vm, old);
     }
     helpers::opened(vm, new);
+    servers::opened(vm, new);
     call_if_known(vm, &name, "onOpen");
     true
 }
@@ -503,6 +506,7 @@ pub(super) fn push(vm: &mut Vm<World>, file: &str) -> bool {
         control.is_edit() && control.is_active
     });
     vm.host.screens.focus = edits.next();
+    server_info::fill(vm);
     true
 }
 /// Close the highest dialog.
@@ -528,6 +532,7 @@ pub fn advance(vm: &mut Vm<World>, seconds: f64) {
         control.age += seconds;
         match control.class {
             shop::HAS | shop::SELLS | shop::VIEW => shop::tick(&mut vm.host, id, seconds),
+            servers::SERVERS => servers::fit(&mut vm.host, id),
             _ => map::tick(vm, id),
         }
         let control = vm.host.screens.at(id);

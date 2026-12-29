@@ -5,7 +5,7 @@
 //! towards the coverage report and evaluate to an empty string, as in Torque.
 mod builtins;
 pub use builtins::random;
-mod lexer;
+pub(crate) mod lexer;
 pub(crate) use lexer::escape;
 pub(crate) mod number;
 mod parser;

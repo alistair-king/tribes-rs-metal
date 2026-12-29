@@ -1,5 +1,5 @@
 //! What scripts can do with screens.
-use super::{find, hide, input, lists, map, push, shop, show, Control};
+use super::{find, hide, input, lists, map, push, servers, shop, show, Control};
 use crate::{
     first::{
         functions::{text_of, truth, FAILED},
@@ -25,6 +25,8 @@ pub fn register(vm: &mut Vm<World>) {
         ("FGCombo", COMBO),
         ("FGSlider", SLIDER),
         ("FGMasterList", MASTER_LIST),
+        ("", servers::TABLE),
+        ("Server", servers::SERVER),
         ("Client", keys::CLIENT),
         ("", map::TABLE),
         ("Client", map::CLIENT),

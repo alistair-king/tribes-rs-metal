@@ -6,6 +6,7 @@ use super::{
     news,
     packet::{self, Request, Wish},
     port::{self, Port},
+    search,
     seen::{Now, Seen},
     Heard, Pace, REMAINS, TICK_MS,
 };
@@ -86,7 +87,7 @@ impl Guest {
 
 /// Let others join, if they can reach this program.
 pub(in crate::first) fn open(vm: &mut Vm<World>, port: &str) {
-    let Some(address) = vm.host.net.address else {
+    let Some(address) = super::own_address(vm) else {
         return;
     };
     let port = vm.host.net.port.unwrap_or(to_int(port) as u16);
@@ -111,7 +112,11 @@ pub(in crate::first) fn listen(vm: &mut Vm<World>) {
     };
     let now = vm.host.net.time;
     for (from, bytes) in host.port.take() {
-        host.take(vm, from, &bytes, now);
+        if let Some(answer) = search::answer(vm, &bytes) {
+            host.port.send(from, &answer);
+        } else {
+            host.take(vm, from, &bytes, now);
+        }
     }
     let mut gone = Vec::new();
     for (address, guest) in &mut host.guests {

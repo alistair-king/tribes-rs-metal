@@ -8,11 +8,11 @@ use super::{
     world::World,
 };
 use crate::{
-    invalid,
+    boot, invalid,
     vfs::Vfs,
     vm::{from_bytes, number::to_int, Vm},
 };
-use std::{collections::BTreeMap, io, path::Path, rc::Rc};
+use std::{collections::BTreeMap, io, net::Ipv4Addr, path::Path, rc::Rc, time::Duration};
 
 const START: &str = "console.cs";
 
@@ -80,11 +80,37 @@ impl Server {
     }
 }
 
-/// Start a server with a mission. `user` holds what the scripts write.
+/// Start a server with a mission that nobody else can join. `user` holds what
+/// the scripts write.
 pub fn start(game: &Path, user: &Path, mission: &str) -> io::Result<Vm<World>> {
+    let address = (!cfg!(test)).then_some(Ipv4Addr::LOCALHOST);
+    open(game, user, mission, &[], address)
+}
+/// Start a server for the players in the local network. `options` are others of
+/// the original command line.
+pub fn host(game: &Path, user: &Path, mission: &str, options: &[&str]) -> io::Result<Vm<World>> {
+    open(game, user, mission, options, None)
+}
+/// Let the time of a server pass until it wants to end.
+pub fn keep_running(vm: &mut Vm<World>) {
+    boot::keep_time(Duration::from_secs_f32(TICK), || {
+        advance(vm, TICK.into());
+        !vm.host.screens.wants_to_quit
+    });
+}
+fn open(
+    game: &Path,
+    user: &Path,
+    mission: &str,
+    options: &[&str],
+    address: Option<Ipv4Addr>,
+) -> io::Result<Vm<World>> {
     let mut vm = Vm::new(World::default(), Vfs::open(game, user)?);
+    vm.host.net.address = address;
     register(&mut vm);
-    run(&mut vm, &["-dedicated", mission])?;
+    let own = ["-dedicated", mission];
+    let options: Vec<_> = own.iter().chain(options).copied().collect();
+    run(&mut vm, &options)?;
     let loaded = vm.global("missionName");
     if !loaded.eq_ignore_ascii_case(mission) || vm.host.object("MissionGroup").is_none() {
         return Err(invalid(&format!("no mission {mission}")));
@@ -107,6 +133,10 @@ pub(super) fn register(vm: &mut Vm<World>) {
     vm.register("", "resetSimTime", 0, 0, |vm, _| {
         vm.host.server.time = 0.;
         "true".into()
+    });
+    vm.register("", "quit", 0, 0, |vm, _| {
+        vm.host.screens.wants_to_quit = true;
+        ().into()
     });
     // What the original does here has no counterpart: there is one manager for
     // all objects, and nothing to send before others can join.

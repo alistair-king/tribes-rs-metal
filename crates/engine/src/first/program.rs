@@ -109,10 +109,6 @@ impl Program {
         vm.host.sounds.is_on = true;
         screen::register(&mut vm);
         local::register(&mut vm);
-        vm.register("", "quit", 0, 0, |vm, _| {
-            vm.host.screens.wants_to_quit = true;
-            ().into()
-        });
         for (name, value) in SETTINGS {
             vm.set_global(&format!("pref::{name}"), value);
         }

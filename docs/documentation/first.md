@@ -1,6 +1,6 @@
 # The first Tribes
 
-Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms, and its rules are scripts too. So far the engine can read its files and scripts, open its menu, and run a server on the same machine that you play on. It also plays recordings. Playing with others is still missing. The [plan](../../plans/pending/2026-12-28-first-tribes.md) lists the steps and what we found out on the way.
+Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms, and its rules are scripts too. So far the engine can read its files and scripts, open its menu, run a server, and join one in the local network. It also plays recordings. The [plan](../../plans/completed/2026-12-28-first-tribes.md) lists the steps and what we found out on the way.
 
 `tribes first MISSION` goes through these parts:
 
@@ -21,8 +21,8 @@ unpack ──> vfs ──> vm (older language) ──> server ──> world ─�
 
 ## The server
 
-- **`first/server.rs`**: `start(game, user, mission)` runs `console.cs` as `Tribes.exe -dedicated MISSION` would, and the scripts do the rest. `advance(vm, seconds)` lets time pass in steps of 32 ms and runs what `schedule` planned. `Server` keeps the time, these calls, the clients and the scores.
-- **`first/client.rs`**: `join(vm, person)` and `leave(vm, client)` tell the scripts about a player. `remote` runs a `remote…` function as a player's program would. `Client` holds the team, the body, what the player steers, and the messages and calls that wait for the player's program. There is no network yet.
+- **`first/server.rs`**: `start(game, user, mission)` runs `console.cs` as `Tribes.exe -dedicated MISSION` would, and the scripts do the rest. `start` keeps to this Mac. `host` does the same for others in the local network, with more options of the command line, and `keep_running` lets it run. `net::own_address` says where it listens: `$Host::BindAddress`, or everywhere. `advance(vm, seconds)` lets time pass in steps of 32 ms and runs what `schedule` planned. `Server` keeps the time, these calls, the clients and the scores.
+- **`first/client.rs`**: `join(vm, person)` and `leave(vm, client)` tell the scripts about a player. `remote` runs a `remote…` function as a player's program would. `Client` holds the team, the body, what the player steers, and the messages and calls that wait for the player's program. For players elsewhere, see [below](#network).
 - **`first/inventory.rs`**: `Gear` is what a player carries and holds. Items have functions by their own name, by their class name, or as `Item::…`.
 - **`first/base.rs`**: the `GameBase::` functions: place, team, power, damage and energy. `hurt` tells the scripts about damage, and `explode` does so for everything around.
 - **`first/space.rs`**: `tick(vm)` is one step of 32 ms for everything that is there: players, loose items, touches, areas, the border of the mission, energy, repairs and animations. It calls the scripts, which decide what follows. `throw` lets a player lose an item.
@@ -89,6 +89,8 @@ The pages are in **`first/screen/`**, with the state in `first/screen.rs`:
 - **`art.rs`**: `Art` reads pictures, lists of pictures and fonts, with the colours of the page's palette.
 - **`paint.rs`**: `draw(vm, art, feed, scale)` draws the page and its dialogs. It returns the `Window`s, the parts that show something of the mission.
 - **`shop.rs`**: the lists of what you have and what is for sale, the turning shape (`Model`), and favourites.
+- **`servers.rs`**: the list of servers. `opened` runs what the last program saved, `tick` hears from the servers, `sort` orders the list by the settings, and `pressed` selects, sorts or marks a favorite. `save` writes `config/GameServerList.cs`, which is a script, so the texts of others are escaped.
+- **`server_info.rs`**: the dialog about one server. `fill` puts into it what is known.
 - **`map.rs`**: the state of the commander's page. `plan` says which part of the mission shows, `marks` what is on it, and `lines` what the lists beside it show. `pressed`, `released` and `drag` are the mouse, and `message` the buttons.
 - **`commander.rs`**: draws the metal around the pages, the map with its marks and orders, the lists, the menu and the objectives.
 - **`gauges.rs`**: the display in a match. `levels` and `weapons` say what the bars and the list of weapons show. The rest draws health, energy, weapons, compass, clock, crosshair, marks over players, chat, scores and menus of keys.
@@ -123,6 +125,7 @@ A server of the first game waits for others when its scripts make a `FearCSDeleg
 - **`first/net/link.rs`**: events. `Order` puts those that arrive into the right order. `Post` keeps those that leave until they arrived, and `fill` writes as many as fit into a packet.
 - **`first/net/port.rs`**: `Port` is the socket.
 - **`first/net/host.rs`**: `Host` has a `Guest` for each player elsewhere. `listen` runs before each tick: it lets players in and does what they want, one move for each tick. `speak` runs after it.
+- **`first/net/search.rs`**: finding servers, without a connection. `answer` is what a server says when asked. `Search` asks (`begin`, `call`), reads the answers (`listen`) and keeps the `Server`s. It asks three times and gives up after that. Times are whole ticks, so a ping is a multiple of 32 ms.
 - **`first/net/seen.rs`**: `Seen` is what one player knows of the objects, and what they see, steer and carry. `write` puts what differs into a packet, the most urgent first. `settle` hears whether it arrived; if not, that part is unknown again. A mission begins with `start`: first everything that is always in sight, then the rest.
 - **`first/net/facts.rs`**: `Teller` answers what a layout of `wire.txt` asks about an object. `mirror/objects.rs` and `mirror/own.rs` read the same values. `stamp` is for what players can follow by themselves, such as a grenade in flight, so that it isn't sent all the time.
 - **`first/net/news.rs`**: `News` posts events when something changed: teams, people, scores, orders, objectives, names, messages. Data blocks come once. `paths` are the ways of lifts, `heard` the sounds of scripts.

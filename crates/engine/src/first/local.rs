@@ -530,6 +530,7 @@ pub(super) fn step(vm: &mut Vm<World>) {
         arrive(vm);
     }
     hear(vm);
+    screen::servers::tick(vm);
     let Some(id) = vm.host.local.client else {
         return;
     };

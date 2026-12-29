@@ -244,25 +244,25 @@ pub(in crate::first) struct Row {
     pub is_heading: bool,
     pub client: Option<u32>,
 }
+/// The columns of a heading and their places. After a tab, the place of the
+/// next column stands as a letter.
+pub(super) fn columns(heading: &str) -> Vec<(i32, String)> {
+    let mut columns = vec![(0, Vec::new())];
+    let mut letters = to_bytes(heading).into_iter();
+    while let Some(letter) = letters.next() {
+        match letter {
+            b'\t' => {
+                let at = letters.next().map_or(0, i32::from);
+                columns.push((at, Vec::new()));
+            }
+            letter => columns.last_mut().unwrap().1.push(letter),
+        }
+    }
+    let text = |(at, letters): (i32, Vec<u8>)| (at, crate::vm::from_bytes(&letters));
+    columns.into_iter().map(text).collect()
+}
 pub(in crate::first) fn scores(world: &World, team_name: impl Fn(i32) -> Rc<str>) -> Vec<Row> {
     let server = &world.server;
-    // After a tab, a heading has the place of the next column as a letter.
-    let heading = |text: &str| {
-        let letters = to_bytes(text);
-        let mut columns = vec![(0, Vec::new())];
-        let mut letters = letters.iter();
-        while let Some(letter) = letters.next() {
-            match letter {
-                b'\t' => {
-                    let at = letters.next().map_or(0, |at| i32::from(*at));
-                    columns.push((at, Vec::new()));
-                }
-                letter => columns.last_mut().unwrap().1.push(*letter),
-            }
-        }
-        let text = |(at, letters): (i32, Vec<u8>)| (at, crate::vm::from_bytes(&letters));
-        columns.into_iter().map(text).collect::<Vec<_>>()
-    };
     let row = |heading: &[(i32, String)], text: String, client| Row {
         columns: text
             .split('\t')
@@ -275,7 +275,7 @@ pub(in crate::first) fn scores(world: &World, team_name: impl Fn(i32) -> Rc<str>
     let mut rows = Vec::new();
     let [clients_heading, teams_heading] = [0, 1].map(|i| server.headings[i].clone());
     if !teams_heading.is_empty() {
-        let heading = heading(&teams_heading);
+        let heading = columns(&teams_heading);
         let mut teams: Vec<_> = server.scores.iter().collect();
         teams.sort_by_key(|(_, (_, order))| std::cmp::Reverse(*order));
         let teams = teams
@@ -289,7 +289,7 @@ pub(in crate::first) fn scores(world: &World, team_name: impl Fn(i32) -> Rc<str>
         });
         rows.extend(teams);
     }
-    let heading = heading(&clients_heading);
+    let heading = columns(&clients_heading);
     let mut clients: Vec<_> = server.clients.iter().collect();
     clients.sort_by_key(|client| std::cmp::Reverse(client.score.1));
     let clients = clients.into_iter().map(|client| {

@@ -2,7 +2,7 @@
 use super::{
     call_if_known, find, functions, gauges, helpers, hide,
     lists::{self, LINE},
-    map, push,
+    map, push, servers,
     settings::{self, ITEM, KEY},
     shop, show, Control, BUTTON, MASTERS,
 };
@@ -18,7 +18,7 @@ const MENU: &str = "FearGui::MenuDisplayCtrl";
 const LEFT_BUTTON: u32 = 0;
 const RIGHT_BUTTON: u32 = 1;
 /// What can be pressed although its file doesn't say so.
-const PRESSED: [&str; 9] = [
+const PRESSED: [&str; 10] = [
     MENU,
     map::MAP,
     map::MENU,
@@ -28,6 +28,7 @@ const PRESSED: [&str; 9] = [
     shop::HAS,
     shop::SELLS,
     shop::VIEW,
+    servers::SERVERS,
 ];
 /// What the numbers that controls send are for.
 const PAGES: std::ops::Range<u32> = 100_002..109_999;
@@ -265,6 +266,8 @@ fn pressed(vm: &mut Vm<World>) {
         } else if let Some(key) = gauges::entry_at(&vm.host, line) {
             chat::press(vm, key);
         }
+    } else if control.is(servers::SERVERS) {
+        servers::pressed(vm, id);
     } else if [shop::HAS, shop::SELLS].contains(&control.class) {
         shop::pressed(vm, id);
     } else if control.is(map::MAP) {

@@ -2,22 +2,24 @@
 use super::{
     net::Pair,
     screen::{
-        button, click, drag, failures, far, hold, menu, messages, named, pages, steered, wait,
+        button, click, drag, failures, far, hold, input, load, menu, messages, named, pages, send,
+        steered, wait,
     },
     *,
 };
 use crate::{
+    draw::{Event, Kind},
     first::{
         client,
         collision::{dot, minus},
-        net::port::loss,
+        net::{port::loss, search::State},
         program::Program,
         screen,
         world::World,
     },
     matrix::Vector,
 };
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, UdpSocket};
 
 /// The pair, after the player has joined and stands on the ground.
 fn joined() -> Pair {
@@ -47,8 +49,6 @@ fn joined() -> Pair {
     pair
 }
 
-/// Another player joins, plays a while and leaves, with the keys and the pages
-/// of the original.
 /// How far a place is from the line between two others.
 fn off(way: &[Vector], place: Vector) -> f32 {
     let [step, to] = [way[1], place].map(|end| minus(end, way[0]));
@@ -56,6 +56,8 @@ fn off(way: &[Vector], place: Vector) -> f32 {
     let part = part.clamp(0., 1.);
     far(to, step.map(|n| n * part))
 }
+/// Another player joins, plays a while and leaves, with the keys and the pages
+/// of the original.
 fn plays(one_of: u32) {
     loss::ONE_OF.set(one_of);
     let mut pair = joined();
@@ -476,5 +478,118 @@ fn who_hosts_plays_too() {
     );
     for folder in [first, second] {
         let _ = std::fs::remove_dir_all(folder);
+    }
+}
+
+/// Look for servers on the page of the original, and join the one there is.
+#[test]
+#[ignore = "requires the first game"]
+fn a_server_is_found_and_joined() {
+    let mut pair = Pair::new("Raindance");
+    pair.server
+        .set_global("Server::HostName", "Ours \"); quit();//");
+    let port = pair.address().port();
+    let player = &mut pair.player;
+    player.vm.host.net.address = Some(Ipv4Addr::LOCALHOST);
+    player.vm.set_global("Server::Port", port.to_string());
+    load(player, "JoinGame");
+    let find = |player: &Program, tag: u32| {
+        let screens = &player.vm.host.screens;
+        let front = *screens.open.last().unwrap();
+        let family = player.vm.host.family(front);
+        let mut family = family.into_iter();
+        family
+            .find(|id| screens.at(*id).number("tag") == tag)
+            .unwrap()
+    };
+    // Nobody is selected yet.
+    let [join, info] = [140_006, 140_018].map(|tag| find(player, tag));
+    let can = |pair: &Pair| [join, info].map(|id| pair.player.vm.host.screens.at(id).is_active);
+    let refresh = find(player, 140_017);
+    let list = find(player, 140_016);
+    assert_eq!(can(&pair), [false; 2]);
+    click(&mut pair.player, refresh);
+    let known = |pair: &Pair| {
+        let servers = &pair.player.vm.host.net.search.servers;
+        servers.len() == 1 && servers[0].state == State::Known
+    };
+    assert!(pair.wait_until(5., known));
+    pair.wait(0.1);
+    shoot(&mut pair.player, "servers");
+    let server = pair.player.vm.host.net.search.servers[0].clone();
+    assert_eq!(server.address, format!("IP:127.0.0.1:{port}"));
+    assert_eq!(server.name, "Ours \"); quit();//");
+    assert_eq!([&*server.mission, &*server.mods], ["Raindance", "base"]);
+    assert_eq!((server.players, server.has_password), (0, false));
+    let said = "Currently showing 1 servers, and 0 players.";
+    let mut console = pair.player.vm.console.iter();
+    assert!(console.any(|(_, line)| line.ends_with(said)));
+
+    // The first line stands below the headings, and the name is in the fourth
+    // column.
+    let area = pair.player.vm.host.area(list);
+    let mut press = |x: i32, y: i32| {
+        let event = Event {
+            x: (area.at[0] + x) as f32,
+            y: (area.at[1] + y) as f32,
+            ..input(Kind::Motion, "", 0, 0)
+        };
+        let player = &mut pair.player;
+        screen::event(&mut player.vm, &event);
+        send(player, Kind::Button, "button0", 0, 1);
+        send(player, Kind::Button, "button0", 0, 0);
+    };
+    press(200, 28);
+    // A favorite stays when the list begins anew.
+    press(20, 28);
+    assert_eq!(can(&pair), [true; 2]);
+    let player = &mut pair.player;
+    assert_eq!(*player.vm.global("Server::Address"), server.address);
+    assert!(player.vm.host.net.search.servers[0].is_favorite);
+    click(player, info);
+    shoot(player, "server-info");
+    let name = find(player, 140_500);
+    assert_eq!(*player.vm.host.screens.at(name).text, *server.name);
+    let family = player.vm.host.family(player.vm.host.screens.open[1]);
+    let again = |id: &u32| player.vm.host.screens.at(*id).number("message") == 140_043;
+    let again = family.into_iter().find(again).unwrap();
+    click(player, again);
+    assert!(player.vm.host.net.search.is_busy());
+    player.vm.eval_text("GuiPopDialog(MainWindow, 0);");
+
+    // What gets saved is a script, and the name of the server isn't.
+    player.vm.host.net.search.servers.clear();
+    player.vm.eval_text("exec(\"GameServerList.cs\");");
+    let saved = player.vm.host.net.search.servers.clone();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(
+        [&saved[0].name, &saved[0].mission],
+        [&server.name, &server.mission]
+    );
+    assert!(saved[0].is_favorite && !player.vm.host.screens.wants_to_quit);
+
+    click(player, join);
+    let begins = pair.wait_until(30., |pair| pages(&pair.player) == ["playgui"]);
+    assert!(begins, "{:?}", pages(&pair.player));
+}
+/// Only a server that the player keeps stays in the list without an answer.
+#[test]
+#[ignore = "requires the first game"]
+fn a_silent_server_leaves_the_list() {
+    let (mut player, _user) = menu();
+    let port = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = port.local_addr().unwrap();
+    player
+        .vm
+        .set_global("Server::Port", address.port().to_string());
+    let kept = format!("addGameServer(\"IP:{address}\", \"Kept\", \"N/A\", \"-1\", \"TRUE\");");
+    for (script, count) in [("", 0), (&*kept, 1)] {
+        player.vm.eval_text(script);
+        player.vm.eval_text("rebuildServerList();");
+        assert_eq!(player.vm.host.net.search.servers.len(), 1);
+        player.advance(8.);
+        let servers = &player.vm.host.net.search.servers;
+        assert_eq!(servers.len(), count);
+        assert!(servers.iter().all(|server| server.state == State::Silent));
     }
 }

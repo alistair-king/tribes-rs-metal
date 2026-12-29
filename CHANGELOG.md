@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.20 — 2026-12-29
+
+### Added
+
+- The first Tribes, step 9, part 5: finding servers. "Join game" lists the servers in the local network, with the columns, sorting, favorites and server details of the original. This completes the plan.
+- `tribes first -dedicated MISSION` runs a server of the first Tribes without a window. Options of the original, such as `+exec FILE`, work too.
+
+### Changed
+
+- The first Tribes: whoever hosts a game can now be found and joined by others in the local network. `$Host::BindAddress` limits that. Walking through a mission with `tribes first MISSION` stays closed.
+
 ## 0.3.19 — 2026-12-29
 
 ### Added
