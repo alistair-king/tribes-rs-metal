@@ -1153,3 +1153,60 @@ fn the_window_and_the_hud_have_sizes() {
     assert_eq!(modes()[0].0, [1680, 1050]);
     let _ = std::fs::remove_dir_all(user);
 }
+
+/// As players of 1999 wrote them: jump again and again while a key is down.
+pub(super) const SKI: &str = r#"
+function Ski::start() { $Ski::on = true; Ski::jump(); }
+function Ski::stop() { $Ski::on = false; }
+function Ski::jump()
+{
+   if(!$Ski::on)
+      return;
+   postAction(2048, IDACTION_MOVEUP, 1);
+   $Ski::count++;
+   schedule("Ski::jump();", 0.05);
+}
+editActionMap("playMap.sae");
+bindCommand(keyboard0, make, "space", TO, "Ski::start();");
+bindCommand(keyboard0, break, "space", TO, "Ski::stop();");
+"#;
+/// How often a body leaves the ground while the key is down.
+pub(super) fn jumps(heights: &[f32]) -> usize {
+    let lowest = |w: &&[f32]| w[1] < w[0] - 0.001 && w[2] > w[1] + 0.001;
+    heights.windows(3).filter(lowest).count()
+}
+#[test]
+#[ignore = "requires the first game"]
+fn players_can_install_a_script_for_skiing() {
+    let user = somebody();
+    let folder = user.join("config/ski");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("ski.cs"), SKI).unwrap();
+    // A file of a pack doesn't replace one of the game.
+    std::fs::write(folder.join("item.cs"), "$wrong = true;").unwrap();
+    std::fs::write(folder.join("../autoexec.cs"), r#"exec("ski\\ski.cs");"#).unwrap();
+    let mut program = Program::start(&installed(), &user, &[]).unwrap();
+    program.advance(0.1);
+    program.vm.eval_text("AddPlayerConfig(\"Somebody\");");
+    let body = host(&mut program);
+    let mut heights = Vec::new();
+    program.event(input(Kind::Key, "space", 0, 1));
+    for _ in 0..200 {
+        program.frame(0.032, [960., 600.]);
+        heights.push(program.vm.host.place(body).position[2]);
+    }
+    program.event(input(Kind::Key, "space", 0, 0));
+    wait(&mut program, 0.1);
+    assert!(jumps(&heights) >= 2, "{} jumps", jumps(&heights));
+    let count = |program: &Program| program.vm.global("Ski::count").parse::<u32>().unwrap();
+    let before = count(&program);
+    assert!(before > 50, "{before}");
+    wait(&mut program, 1.);
+    assert_eq!(count(&program), before);
+    assert_eq!(&*program.vm.global("wrong"), "");
+    let answer = program
+        .vm
+        .eval_text("postAction(2048, IDACTION_NONSENSE, 1)");
+    assert_eq!(answer.to_string(), "False");
+    let _ = std::fs::remove_dir_all(user);
+}

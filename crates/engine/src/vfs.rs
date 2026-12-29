@@ -109,14 +109,19 @@ impl Vfs {
     pub fn refresh(&mut self) {
         self.items.clear();
         self.problems.clear();
-        if let Some(bare) = &mut self.bare {
-            bare.clear();
+        if self.bare.is_some() {
+            self.bare = Some(BTreeMap::new());
             for name in SEARCHED {
                 for root in [self.game.clone(), self.user.clone()] {
                     if let Some(path) = folder(&root, name) {
                         self.mount(&path);
                     }
                 }
+            }
+            // Packs of scripts have folders here. Only their full paths count, or
+            // their files could take the place of those of the game.
+            if let Some(bare) = &mut self.bare {
+                bare.retain(|_, key| !key.contains('/'));
             }
         }
         for name in self.mods.clone().iter().rev() {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.30 — 2026-12-29
+
+### Added
+
+- The first Tribes: scripts can use `postAction` to do what a key does. Scripts for skiing need it. The README shows how to install one.
+
+### Fixed
+
+- The first Tribes: a file in a folder inside `user/first/config/` no longer replaces a file of the game with the same name. Scripts reach it by its path, as in the original.
+
 ## 0.3.29 — 2026-12-29
 
 ### Added

@@ -854,3 +854,27 @@ fn a_fight_arrives_as_it_is() {
 fn a_fight_arrives_although_packets_get_lost() {
     a_fight_arrives(6, true);
 }
+
+/// The script of a player also works on a server elsewhere.
+#[test]
+#[ignore = "requires the first game"]
+fn a_script_skis_on_a_server() {
+    let mut pair = Pair::new("BloodRunsCold");
+    pair.join();
+    let begins = pair.wait_until(60., |pair| pages(&pair.player) == ["playgui"]);
+    assert!(begins);
+    pair.wait(12.);
+    pair.hold("button0", 0.1);
+    pair.wait(30.);
+    pair.player.vm.eval_text(super::screen::SKI);
+    let body = pair.body();
+    let mut heights = Vec::new();
+    pair.press("space", 1);
+    for _ in 0..200 {
+        pair.wait(0.033);
+        heights.push(pair.server.host.place(body).position[2]);
+    }
+    pair.press("space", 0);
+    let jumps = super::screen::jumps(&heights);
+    assert!(jumps >= 2, "{jumps} jumps");
+}

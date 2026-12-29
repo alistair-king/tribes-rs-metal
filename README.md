@@ -157,6 +157,27 @@ To play with others, one of you chooses "Host game" or runs the server above, wh
 
 If nobody else should be able to join, write `$Host::BindAddress = "127.0.0.1";` into `user/first/config/local.cs` and add `+exec local.cs` to the command. The same file can set `$Server::HostName`, `$Server::Password` and `$Server::Port`.
 
+#### Your own scripts
+
+As in 1999, scripts of players go into the folder `config`, here `user/first/config/`. The game runs `autoexec.cs` from there at each start, after your settings. That file starts the others, such as `exec("ski.cs");`, or `exec("pack\\file.cs");` for one in a folder. This `ski.cs` jumps again and again while you hold the space bar:
+
+```
+function Ski::start() { $Ski::on = true; Ski::jump(); }
+function Ski::stop() { $Ski::on = false; }
+function Ski::jump()
+{
+   if(!$Ski::on)
+      return;
+   postAction(2048, IDACTION_MOVEUP, 1);
+   schedule("Ski::jump();", 0.05);
+}
+editActionMap("playMap.sae");
+bindCommand(keyboard0, make, "space", TO, "Ski::start();");
+bindCommand(keyboard0, break, "space", TO, "Ski::stop();");
+```
+
+The game saves the key with your settings. If you remove the script, choose a key for jumping again under OPTIONS. Large packs of the time use more functions of the original, and we haven't tried any yet. The console names each function that is missing.
+
 ## In a browser
 
 The page runs the same engine and the same scripts. You need a browser with WebGPU. We tested Firefox, Chrome and Safari on a Mac with Apple Silicon, and nothing on other systems yet.

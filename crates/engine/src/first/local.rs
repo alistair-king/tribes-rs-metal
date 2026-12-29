@@ -18,7 +18,10 @@ use super::{
 use crate::{
     draw::{Event, Kind, SHIFT},
     matrix::{self, Transform},
-    vm::{number::to_int, Level, Native, Vm},
+    vm::{
+        number::{to_float, to_int},
+        Level, Native, Vm,
+    },
 };
 use std::{
     f32::consts::{PI, TAU},
@@ -208,6 +211,20 @@ pub(super) const TABLE: &[(&str, usize, usize, Native<World>)] = &[
         vm.host.local.client.unwrap_or(MANAGER).into()
     }),
     // Players and the server call each other by the same name.
+    // Scripts press keys with this, for example to ski: what gets it, which
+    // action and its value. The player's program is the only one that acts.
+    ("postAction", 3, 3, |vm, a| {
+        let action = vm.number_named(&a[1]);
+        let action = action.unwrap_or_else(|| to_int(&a[1]));
+        let is_known = to_int(&a[0]) == MANAGER && action != 0;
+        if is_known {
+            act(vm, action, to_float(&a[2]) as f32);
+        } else {
+            let text = format!("postAction: nothing does {} {}", a[0], a[1]);
+            vm.print(Level::Warning, text);
+        }
+        if is_known { "True" } else { "False" }.into()
+    }),
     ("remoteEval", 2, usize::MAX, |vm, a| {
         if to_int(&a[0]) == MANAGER {
             vm.host.local.asked.push((a[1].clone(), a[2..].to_vec()));
