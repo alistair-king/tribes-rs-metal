@@ -21,19 +21,23 @@ use tribes_mac::Mac;
 const FIRST_USER: &str = "user/first";
 /// Everything after the command goes to the original start script.
 const HELP: &str = "\
-Usage: tribes [game] [options]     play in a window
+Usage: tribes [-1 | -2] ...        the first Tribes, or Tribes 2 (the default)
+
+Tribes 2:
+       tribes [game] [options]     play in a window
        tribes server [options]     run a server without graphics for a moment
                                    and list the engine calls a mod still lacks
        tribes play FILE            watch a recording
        tribes recording FILE       show what a recording holds
-       tribes first [options]      open the menu of the first Tribes
-       tribes first missions       list its missions
-       tribes first MISSION        walk through one of them
-       tribes first -dedicated MISSION
-                                   run a server for others in the local network
-                                   `tribes first` also takes -log FILE
 
-Options of the original game, among others:
+The first Tribes:
+       tribes -1 [options]         play in a window. -log FILE works here, too
+       tribes -1 missions          list the missions
+       tribes -1 MISSION           walk through one of them
+       tribes -1 -dedicated MISSION
+                                   run a server for others in the local network
+
+Options of Tribes 2, among others:
   -mission NAME TYPE   skip the menu, such as -mission Katabatic CTF
   -bot NUMBER          play against this many bots, up to 16
   -mod NAME            load the mod in user/NAME on top of the base game
@@ -50,7 +54,13 @@ fn main() -> ExitCode {
     }
 }
 fn start() -> io::Result<()> {
-    let args: Vec<_> = env::args().skip(1).collect();
+    let mut args: Vec<_> = env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        // It was a word before there was a switch.
+        Some("-1" | "first") => return start_first(&args[1..]),
+        Some("-2") => drop(args.remove(0)),
+        _ => {}
+    }
     match args.first().map(String::as_str) {
         Some("server") => check_server(&args[1..]),
         Some("game") => play(&args[1..], None),
@@ -62,21 +72,6 @@ fn start() -> io::Result<()> {
             [file] => show_recording(Path::new(file)),
             _ => Err(io::Error::other(HELP)),
         },
-        Some("first") => match &args[1..] {
-            [command] if command == "missions" => list_first_missions(),
-            [mission] if !mission.starts_with('-') => explore(mission),
-            [option, mission, others @ ..] if option == "-dedicated" => {
-                serve_first(mission, others)
-            }
-            options
-                if options
-                    .first()
-                    .is_none_or(|first| first.starts_with(['-', '+'])) =>
-            {
-                play_first(options)
-            }
-            _ => Err(io::Error::other(HELP)),
-        },
         Some("help" | "-h" | "--help") => {
             println!("{HELP}");
             Ok(())
@@ -85,6 +80,16 @@ fn start() -> io::Result<()> {
             Err(io::Error::other(format!("unknown command {other}\n{HELP}")))
         }
         _ => play(&args, None),
+    }
+}
+
+fn start_first(args: &[String]) -> io::Result<()> {
+    match args {
+        [command] if command == "missions" => list_first_missions(),
+        [mission] if !mission.starts_with(['-', '+']) => explore(mission),
+        [option, mission, others @ ..] if option == "-dedicated" => serve_first(mission, others),
+        [other, ..] if !other.starts_with(['-', '+']) => Err(io::Error::other(HELP)),
+        options => play_first(options),
     }
 }
 

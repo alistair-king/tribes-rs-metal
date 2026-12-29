@@ -145,15 +145,17 @@ It prints the protocol, length and mission, and how many packets could be read.
 Support for Starsiege: Tribes from 1998 has just begun. Its original menu opens, and "Host game" takes you into a match on your own Mac by the original scripts. You can walk, ski, jet and shoot there, and the next mission follows. You see the display, other players, shots and explosions, and you hear them. `I` opens the inventory, `C` the commander's map and `O` the objectives. Keys and settings that you change under OPTIONS are saved in `user/first/`. All eight training missions can be played to their end. RECORDINGS in the menu plays the 15 recordings that come with the game, and Escape ends one. You can also play with others in your local network, see below. Put `tribes_fullgame.zip` into `original/`, then:
 
 ```sh
-target/release/tribes first              # open the original menu
-target/release/tribes first missions     # list the missions
-target/release/tribes first Raindance    # walk through one
-target/release/tribes first -dedicated Raindance    # run a server for others
+target/release/tribes -1              # open the original menu
+target/release/tribes -1 missions     # list the missions
+target/release/tribes -1 Raindance    # walk through one
+target/release/tribes -1 -dedicated Raindance    # run a server for others
 ```
+
+`-1` has to come first. Without it, or with `-2`, you get Tribes 2.
 
 In a mission, the mouse turns you, `W` `A` `S` `D` walk, the space bar jumps, the right mouse button is the jet, and `X` crouches. To ski, hold the space bar while you go downhill. `F` changes between walking and flying: there the space bar and `C` go up and down, and Shift makes it five times as fast. Escape gives the mouse back, and a click takes it again. The [plan](plans/completed/2026-12-28-first-tribes.md) says how it was made and what is still missing.
 
-To play with others, one of you chooses "Host game" or runs the server above, which has no window and runs until you press Ctrl+C. The others open "Join game" and click REFRESH ALL. "Join game" also asks a master server on the internet for its list, unless `$pref::lanOnly` is true, and you can join the servers on it. They see the address of your connection and the name of your player. We joined "x64 Base" for the first time on 29 December 2026, alone and for a minute, so a full match with others is still untested. Servers that you host aren't announced there, so only computers in the same local network find them. If joining fails, start with `tribes first -log FILE`. That writes every packet from and to the server that you join to a new file. It contains the chat and the names of others, so keep it to yourself. So far we have tested this with several programs on one Mac, but not between two computers, and not with a player who uses the original program. macOS may ask whether the program can accept connections.
+To play with others, one of you chooses "Host game" or runs the server above, which has no window and runs until you press Ctrl+C. The others open "Join game" and click REFRESH ALL. "Join game" also asks a master server on the internet for its list, unless `$pref::lanOnly` is true, and you can join the servers on it. They see the address of your connection and the name of your player. We joined "x64 Base" for the first time on 29 December 2026, alone and for a minute, so a full match with others is still untested. Servers that you host aren't announced there, so only computers in the same local network find them. If joining fails, start with `tribes -1 -log FILE`. That writes every packet from and to the server that you join to a new file. It contains the chat and the names of others, so keep it to yourself. So far we have tested this with several programs on one Mac, but not between two computers, and not with a player who uses the original program. macOS may ask whether the program can accept connections.
 
 If nobody else should be able to join, write `$Host::BindAddress = "127.0.0.1";` into `user/first/config/local.cs` and add `+exec local.cs` to the command. The same file can set `$Server::HostName`, `$Server::Password` and `$Server::Port`.
 

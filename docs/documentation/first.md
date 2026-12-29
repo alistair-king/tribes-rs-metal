@@ -2,7 +2,7 @@
 
 Starsiege: Tribes (1998) has the same kinds of files as Tribes 2, in older forms, and its rules are scripts too. So far the engine can read its files and scripts, open its menu, run a server, and join one in the local network. It also plays recordings. The [plan](../../plans/completed/2026-12-28-first-tribes.md) lists the steps and what we found out on the way.
 
-`tribes first MISSION` goes through these parts:
+`tribes -1 MISSION` goes through these parts:
 
 ```text
 unpack ──> vfs ──> vm (older language) ──> server ──> world ──> scene ──> draw

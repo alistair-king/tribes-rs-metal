@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.31 — 2026-12-29
+
+### Added
+
+- `tribes -1` starts the first Tribes and `tribes -2` starts Tribes 2, which stays the default. The switch comes first, before all other words. `tribes first` still works.
+
 ## 0.3.30 — 2026-12-29
 
 ### Added
