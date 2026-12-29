@@ -17,7 +17,7 @@
 
 - The first Tribes: if a mission has no light of its own for a building, the building with the usual light is used, as in the original. Before, it was missing.
 
-This is only tested between our own programs, not on a real server yet.
+On 29 December 2026 this version joined the real "x64 Base". We could read all 527 data packets of those 54 seconds. The server didn't ask for the same models, so that part is only tested between our own programs.
 
 ## 0.3.24 — 2026-12-29
 

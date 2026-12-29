@@ -11,7 +11,7 @@
 - [x] 3. **Only what was allowed.** Only the master and the servers that it names can be reached on the internet. *Check:* tests, and programs tied to this Mac, ask no real master.
 - [x] 4. **The real list.** The owner of this project opens the page and clicks REFRESH ALL. *Check:* servers show up with their names. Done on 29 December 2026: 50 servers in the saved list.
 - [x] 5. **Version 1.11.** The first try on the real server ended with "requires version 1.11 or higher". Say that we are 1.11, understand marked models and their checksums, and unpack the missions of the patch. *Check:* our server marks a flag, a weapon, an armor, a shot and an explosion, and the player gets in. With a wrong checksum the player leaves with the message of the original.
-- [ ] 6. **A real server.** The owner of "x64 Base" (`16.58.93.213:28001`) agreed that we join. `AGREED` in `local.rs` lets only this address through, and `-log FILE` writes down what both sides say. *Check:* the owner of this project joins by hand, walks, shoots and leaves.
+- [ ] 6. **A real server.** The owner of "x64 Base" (`16.58.93.213:28001`) agreed that we join. `AGREED` in `local.rs` lets only this address through, and `-log FILE` writes down what both sides say. *Check:* the owner of this project joins by hand, walks, shoots and leaves. First join on 29 December 2026 with 0.3.25: 54 seconds on Raindance, alone on the server. All 527 data packets could be read, and all models and buildings were there. Still to be confirmed: shooting, a longer match, and other players.
 
 ## Decisions
 
