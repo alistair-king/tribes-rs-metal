@@ -1,6 +1,6 @@
 //! Looking for servers in the local network. The questions and answers don't
 //! need a connection.
-use super::{letter, port, port::Port};
+use super::{letter, masters::Masters, port, port::Port};
 use crate::{
     first::{client, world::World},
     network::bits::{Read, Reader, Writer},
@@ -8,6 +8,7 @@ use crate::{
 };
 use std::{
     cmp::Reverse,
+    collections::VecDeque,
     io,
     net::{Ipv4Addr, SocketAddr},
 };
@@ -15,12 +16,12 @@ use std::{
 /// All these packets begin with it. In those of a connection, the first bit is 1.
 const MARK: u8 = 0x10;
 /// Kinds of packets.
-const CALL: u8 = 3;
+pub const CALL: u8 = 3;
 const ECHO: u8 = 4;
 const ASK: u8 = 7;
 const TELL: u8 = 8;
 /// Mark, kind, two bytes, the number of the question and two more bytes.
-const HEAD: usize = 8;
+pub const HEAD: usize = 8;
 /// An answer that comes from a game.
 const GAME: u8 = 0xf0;
 /// The original says this instead of the most players.
@@ -40,12 +41,20 @@ const PLAYERS: &str = "11";
 pub const PLAYER: &str = "10";
 
 /// What a question or an answer looks like. The number is that of the question.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Step {
     Call,
     Ask,
 }
 impl Step {
+    /// So many wait for an answer at the same time, as in the original. The others
+    /// have to wait for their turn.
+    fn most(self) -> usize {
+        match self {
+            Self::Call => 20,
+            Self::Ask => 10,
+        }
+    }
     fn kind(self) -> u8 {
         match self {
             Self::Call => CALL,
@@ -123,9 +132,18 @@ pub struct Search {
     /// The list has what the last program saved.
     pub has_saved: bool,
     open: Vec<Open>,
+    /// Questions for later.
+    waiting: VecDeque<(SocketAddr, Step)>,
+    pub masters: Masters,
     number: u16,
 }
 
+/// A question of any kind. The number of a packet is for lists of masters.
+pub fn question(kind: u8, packet: u8, number: u16) -> Vec<u8> {
+    let mut bytes = head(kind, 0, number, [0; 2]);
+    bytes[2] = packet;
+    bytes
+}
 fn head(kind: u8, extra: u8, number: u16, rest: [u8; 2]) -> Vec<u8> {
     let [low, high] = number.to_le_bytes();
     vec![MARK, kind, 0xff, extra, low, high, rest[0], rest[1]]
@@ -133,7 +151,7 @@ fn head(kind: u8, extra: u8, number: u16, rest: [u8; 2]) -> Vec<u8> {
 fn is_ours(bytes: &[u8]) -> bool {
     bytes.len() >= HEAD && bytes[0] == MARK
 }
-fn number(bytes: &[u8]) -> u16 {
+pub fn number(bytes: &[u8]) -> u16 {
     u16::from_le_bytes([bytes[4], bytes[5]])
 }
 
@@ -265,14 +283,28 @@ fn read(bytes: &[u8], server: &mut Server) -> Read<bool> {
 
 impl Search {
     pub fn is_busy(&self) -> bool {
-        !self.open.is_empty()
+        !self.open.is_empty() || !self.waiting.is_empty() || self.masters.is_busy()
     }
     /// Forget everybody but the favorites, and ask all who can hear it.
-    pub fn begin(&mut self, own: Ipv4Addr, port: u16, now: u32) -> io::Result<()> {
+    /// The masters know others.
+    pub fn begin(
+        &mut self,
+        own: Ipv4Addr,
+        port: u16,
+        mut masters: Vec<String>,
+        now: u32,
+    ) -> io::Result<()> {
         if self.port.is_none() {
             self.port = Some(Port::open(own, 0)?);
         }
         self.open.clear();
+        self.waiting.clear();
+        if own.is_loopback() {
+            // Nothing leaves this Mac, not even a question about a name.
+            let is_here = |to: SocketAddr| to.ip().is_loopback();
+            masters.retain(|name| name.parse().is_ok_and(is_here));
+        }
+        self.masters.begin(masters, now);
         self.servers
             .retain(|server| server.is_favorite || server.is_hidden);
         let known = self.servers.iter().filter(|server| !server.is_hidden);
@@ -286,6 +318,8 @@ impl Search {
         }
         // A server in this Mac may keep to itself.
         self.ask((Ipv4Addr::LOCALHOST, port).into(), Step::Call, now);
+        // The list may still be fresh.
+        self.add(self.masters.listed.clone(), now);
         Ok(())
     }
     /// Ask one server whether it is there.
@@ -295,8 +329,34 @@ impl Search {
         };
         self.ask(to, Step::Call, now);
     }
+    /// Servers that a master knows.
+    fn add(&mut self, servers: Vec<SocketAddr>, now: u32) {
+        for to in servers {
+            let address = port::print(to);
+            let known = self.servers.iter().find(|server| server.address == address);
+            let is_known = known.is_some();
+            let is_hidden = known.is_some_and(|server| server.is_hidden);
+            if is_hidden || !is_known && self.servers.len() >= MOST {
+                continue;
+            }
+            if let Some(port) = &mut self.port {
+                port.trust(to);
+            }
+            self.ask(to, Step::Call, now);
+        }
+    }
     fn ask(&mut self, to: SocketAddr, step: Step, now: u32) {
         self.open.retain(|open| open.to != to);
+        self.waiting.retain(|(waiting, _)| *waiting != to);
+        self.server(to).state = match step {
+            Step::Call => State::Called,
+            Step::Ask => State::Asked,
+        };
+        let count = self.open.iter().filter(|open| open.step == step).count();
+        if count >= step.most() {
+            self.waiting.push_back((to, step));
+            return;
+        }
         self.number = self.number.wrapping_add(1);
         let open = Open {
             to,
@@ -307,10 +367,6 @@ impl Search {
         };
         self.send(&open);
         self.open.push(open);
-        self.server(to).state = match step {
-            Step::Call => State::Called,
-            Step::Ask => State::Asked,
-        };
     }
     fn send(&self, open: &Open) {
         if let Some(port) = &self.port {
@@ -335,13 +391,21 @@ impl Search {
     }
     /// Read what the servers answered. True if something changed.
     pub fn listen(&mut self, now: u32) -> bool {
-        let Some(port) = &self.port else {
+        let Some(port) = &mut self.port else {
             return false;
         };
+        let was_busy = self.masters.is_busy();
+        self.masters.step(port, now);
         let mut changed = false;
         for (from, bytes) in port.take() {
-            changed |= is_ours(&bytes) && self.hear(from, &bytes, now);
+            if !is_ours(&bytes) {
+                continue;
+            }
+            let new = self.masters.hear(from, &bytes, now);
+            changed |= !new.is_empty() || self.hear(from, &bytes, now);
+            self.add(new, now);
         }
+        changed |= was_busy && !self.masters.is_busy();
         for mut open in std::mem::take(&mut self.open) {
             if now - open.since < open.step.patience() {
                 self.open.push(open);
@@ -354,6 +418,10 @@ impl Search {
                 self.give_up(open.to);
                 changed = true;
             }
+        }
+        // Those that still have no room wait again.
+        for (to, step) in std::mem::take(&mut self.waiting) {
+            self.ask(to, step, now);
         }
         changed
     }

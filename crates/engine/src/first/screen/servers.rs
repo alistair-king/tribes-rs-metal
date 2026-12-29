@@ -8,7 +8,7 @@ use crate::{
     first::{
         functions::truth,
         net::{
-            own_address,
+            masters, own_address,
             search::{Server, State},
         },
         world::World,
@@ -122,7 +122,13 @@ fn rebuild(vm: &mut Vm<World>) {
     let port = if port == 0 { USUAL_PORT } else { port };
     let own = own_address(vm).unwrap_or(Ipv4Addr::LOCALHOST);
     let now = vm.host.net.time;
-    if let Err(e) = vm.host.net.search.begin(own, port, now) {
+    let masters = if truth(&vm.global("pref::lanOnly")) {
+        Vec::new()
+    } else {
+        let current = to_int(&vm.global("Server::CurrentMaster"));
+        masters::names(&vm.global(&format!("Server::MasterAddressN{current}")))
+    };
+    if let Err(e) = vm.host.net.search.begin(own, port, masters, now) {
         vm.print(Level::Warning, format!("Can't look for servers ({e})."));
     }
     sort(vm);
@@ -157,6 +163,11 @@ pub(in crate::first) fn tick(vm: &mut Vm<World>) {
         return;
     }
     let is_over = was_busy && !search.is_busy();
+    if let Some([name, motd]) = search.masters.said.take() {
+        vm.print(Level::Info, format!("master server {name} says \"{motd}\""));
+        vm.set_global("pref::MSName", name);
+        vm.set_global("pref::MSMOTD", motd);
+    }
     sort(vm);
     server_info::fill(vm);
     if is_over {

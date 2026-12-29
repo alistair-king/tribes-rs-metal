@@ -2,6 +2,7 @@
 use super::line::LONGEST;
 use crate::network::is_near;
 use std::{
+    collections::HashSet,
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
 };
@@ -9,13 +10,27 @@ use std::{
 /// Packets to look at in one tick.
 const MOST_AT_ONCE: usize = 256;
 
-pub struct Port(UdpSocket);
+pub struct Port {
+    socket: UdpSocket,
+    /// Addresses on the internet that this port may talk to. Everything else has
+    /// to be in the local network.
+    trusted: HashSet<SocketAddr>,
+}
 
 impl Port {
     pub fn open(address: Ipv4Addr, port: u16) -> io::Result<Self> {
         let socket = UdpSocket::bind((address, port))?;
         socket.set_nonblocking(true)?;
-        Ok(Self(socket))
+        Ok(Self {
+            socket,
+            trusted: HashSet::new(),
+        })
+    }
+    pub fn trust(&mut self, address: SocketAddr) {
+        self.trusted.insert(address);
+    }
+    fn is_fine(&self, address: &SocketAddr) -> bool {
+        is_near(address) || self.trusted.contains(address)
     }
     /// Only possible with an address of this computer.
     pub fn open_at(address: IpAddr) -> io::Result<UdpSocket> {
@@ -23,21 +38,21 @@ impl Port {
     }
     /// Send something to everybody in the local network.
     pub fn shout(&self, port: u16, bytes: &[u8]) {
-        if self.0.set_broadcast(true).is_ok() {
-            let _ = self.0.send_to(bytes, (Ipv4Addr::BROADCAST, port));
+        if self.socket.set_broadcast(true).is_ok() {
+            let _ = self.socket.send_to(bytes, (Ipv4Addr::BROADCAST, port));
         }
     }
     #[cfg(test)]
     pub fn address(&self) -> Option<SocketAddr> {
-        self.0.local_addr().ok()
+        self.socket.local_addr().ok()
     }
     /// Whatever arrived since the last time.
     pub fn take(&self) -> Vec<(SocketAddr, Vec<u8>)> {
         let mut packets = Vec::new();
         let mut buffer = [0; LONGEST];
         for _ in 0..MOST_AT_ONCE {
-            match self.0.recv_from(&mut buffer) {
-                Ok((size, from)) if is_near(&from) => {
+            match self.socket.recv_from(&mut buffer) {
+                Ok((size, from)) if self.is_fine(&from) => {
                     packets.push((from, buffer[..size].to_vec()));
                 }
                 Ok(_) => {}
@@ -54,8 +69,8 @@ impl Port {
         if loss::is_next() {
             return;
         }
-        if is_near(&to) {
-            let _ = self.0.send_to(bytes, to);
+        if self.is_fine(&to) {
+            let _ = self.socket.send_to(bytes, to);
         }
     }
 }

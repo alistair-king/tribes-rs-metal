@@ -244,7 +244,7 @@ impl Line {
             kind,
         };
         let mut bits = head.write();
-        if (LEAVE..=REFUSE).contains(&(kind & !AGAIN)) {
+        if (LEAVE..=REFUSE).contains(&(kind & !(AGAIN | ANSWER))) {
             bits.int(self.key, 32);
         }
         bits.bytes.extend_from_slice(data);

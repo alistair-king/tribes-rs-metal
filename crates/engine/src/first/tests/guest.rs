@@ -190,10 +190,17 @@ fn plays(one_of: u32) {
     let begins = pair.wait_until(60., |pair| pages(&pair.player) == ["playgui"]);
     assert!(begins, "{:?}", pages(&pair.player));
     assert_ne!(pair.server.global("missionName"), old);
-    assert_eq!(
-        pair.player.vm.global("ServerMission"),
-        pair.server.global("missionName")
-    );
+    // The page may be there before the last words about the mission.
+    let arrives = pair.wait_until(5., |pair| {
+        let [here, there] = [&pair.server, &pair.player.vm].map(|vm| {
+            let camera = vm.host.all(&["ObserverCamera"]).next();
+            camera.map(|id| vm.host.place(id).position)
+        });
+        let name = pair.player.vm.global("ServerMission");
+        let is_near = here.zip(there).is_some_and(|(a, b)| far(a, b) < 0.01);
+        name == pair.server.global("missionName") && is_near
+    });
+    assert!(arrives, "the mission");
     pair.compare();
 
     // And back to the menu.
@@ -592,4 +599,118 @@ fn a_silent_server_leaves_the_list() {
         assert_eq!(servers.len(), count);
         assert!(servers.iter().all(|server| server.state == State::Silent));
     }
+}
+
+/// A master names some servers, in two packets of which one gets lost. The
+/// second time comes too soon, so it isn't asked again.
+#[test]
+#[ignore = "requires the first game"]
+fn a_master_names_servers() {
+    let open = || {
+        let port = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        port.set_nonblocking(true).unwrap();
+        port
+    };
+    let port_of = |port: &UdpSocket| port.local_addr().unwrap().port();
+    let take = |port: &UdpSocket| {
+        let mut questions = Vec::new();
+        let mut buffer = [0; 100];
+        while let Ok((size, from)) = port.recv_from(&mut buffer) {
+            questions.push((buffer[..size].to_vec(), from));
+        }
+        questions
+    };
+    let (mut player, _user) = menu();
+    let silent = open();
+    let master = open();
+    let mut servers: Vec<_> = (0..45).map(|_| open()).collect();
+    let [first, second] = [port_of(&silent), port_of(&master)];
+    player.vm.set_global(
+        "Server::MasterAddressN0",
+        format!("IP:127.0.0.1:{first} 127.0.0.1:{second}"),
+    );
+    // Nobody is in the local network.
+    let nobody = open();
+    player
+        .vm
+        .set_global("Server::Port", port_of(&nobody).to_string());
+    player.vm.eval_text("rebuildServerList();");
+    let tell = |ports: &[u16], packet: u8, question: &[u8]| {
+        let mut bytes = vec![0x10, 6, packet, 2, question[4], question[5], 0, 0];
+        if packet == 1 {
+            bytes.extend(b"\x04Test\x05Hello");
+        }
+        bytes.extend((ports.len() as u16).to_be_bytes());
+        for port in ports {
+            bytes.extend([6, 127, 0, 0, 1]);
+            bytes.extend(port.to_le_bytes());
+        }
+        bytes
+    };
+    let ports: Vec<_> = servers.iter().map(port_of).collect();
+    let (mut asked, mut most, mut names) = (Vec::new(), 0, 0);
+    let mut calls = 0;
+    for _ in 0..600 {
+        player.advance(0.032);
+        names += take(&silent).len();
+        for (question, from) in take(&master) {
+            asked.push(question[2]);
+            let answers: &[u8] = match question[2] {
+                0xff => &[1],
+                2 => &[2],
+                _ => panic!("{question:?}"),
+            };
+            for packet in answers {
+                let ports = if *packet == 1 {
+                    &ports[..30]
+                } else {
+                    &ports[30..]
+                };
+                master
+                    .send_to(&tell(ports, *packet, &question), from)
+                    .unwrap();
+            }
+        }
+        let mut now = 0;
+        for server in &mut servers {
+            for (question, from) in take(server) {
+                assert_eq!(question[..4], [0x10, 3, 0xff, 0]);
+                now += 1;
+                let mut answer = vec![0x10, 4, 0xff, 0xf0, question[4], question[5], 32, 3];
+                // Another version, so nothing more is asked.
+                answer.extend([9, 0]);
+                answer.extend([0; 30]);
+                server.send_to(&answer, from).unwrap();
+            }
+        }
+        calls += now;
+        most = most.max(now);
+    }
+    // The first master was asked three times, the second one for each packet.
+    assert_eq!((names, &asked[..]), (3, &[0xff, 2][..]));
+    assert_eq!(calls, 45);
+    assert!(most <= 20, "{most}");
+    assert_eq!(player.vm.host.net.search.masters.listed.len(), 45);
+    assert_eq!(&*player.vm.global("pref::MSMOTD"), "Hello");
+    assert!(!player.vm.host.net.search.is_busy());
+
+    player.vm.eval_text("rebuildServerList();");
+    player.advance(1.);
+    assert_eq!((take(&silent).len(), take(&master).len()), (0, 0));
+    assert!(servers.iter().any(|server| !take(server).is_empty()));
+    player.advance(30.);
+    player
+        .vm
+        .eval_text("$pref::lanOnly = true; rebuildServerList();");
+    player.advance(5.);
+    assert_eq!((take(&silent).len(), take(&master).len()), (0, 0));
+}
+/// Tests and players who keep to this Mac never ask a real master.
+#[test]
+#[ignore = "requires the first game"]
+fn nobody_else_is_asked() {
+    let (mut player, _user) = menu();
+    assert!(!player.vm.global("Server::MasterAddressN0").is_empty());
+    player.vm.eval_text("rebuildServerList();");
+    assert!(!player.vm.host.net.search.masters.is_busy());
 }

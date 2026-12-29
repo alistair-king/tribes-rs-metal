@@ -76,6 +76,17 @@ impl Bad {
     }
 }
 
+/// If the welcome gets lost, the next question brings it again.
+#[test]
+fn a_lost_welcome_comes_again() {
+    let (mut player, question) = Line::ask(0x1235, b"hello", 0);
+    let (mut server, _) = Line::asked(&question, 0).unwrap();
+    server.welcome(b"come in", 0);
+    let again = player.wait(3001).unwrap().expect("a question");
+    let answer = server.receive(&again, 3001).answer.expect("an answer");
+    let news = player.receive(&answer, 3002).news;
+    assert!(matches!(news, Some(News::Welcome(data)) if data == b"come in"));
+}
 /// Both sides know of each packet whether it arrived, on any line.
 #[test]
 fn a_bad_line_tells_what_arrived() {

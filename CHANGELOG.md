@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.21 — 2026-12-29
+
+### Added
+
+- The first Tribes: "Join game" can list servers on the internet. It asks the master server of today's players, `t1m1.pu.net`, whose admin agreed. It asks at most once in 30 seconds. `$pref::lanOnly = true;` switches it off. These servers can't be joined yet, and servers that you host aren't announced. So far this is only tested with a stand-in, not with the real master.
+
+### Changed
+
+- The first Tribes: at most 20 servers are asked at once, and 10 for details, as in the original.
+
+### Fixed
+
+- The first Tribes: joining a server could take up to 48 seconds if its first answer got lost.
+
 ## 0.3.20 — 2026-12-29
 
 ### Added
