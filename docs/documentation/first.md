@@ -95,6 +95,11 @@ The pages are in **`first/screen/`**, with the state in `first/screen.rs`:
 
 **`first/chat.rs`** holds the state behind the chat: lines, the line you write, the text in the middle, and the menus that keys open. `press` gives them a key first.
 
+## Recordings
+
+- **`first/recording.rs`**: `Recording::open(file)` reads a `.rec` file of the first game. `blocks()` goes through packets, moves and changes of the view, each with its time. `Link::receive(bytes)` turns a packet into a `Packet`: the events in their order, what the server says to this player (`view`), and the objects that came, changed or went.
+- **`first/wire.txt`** has the layout of every message. `network/wire.rs` reads it like the table of Tribes 2, and `network/wire/first.rs` has what is special. `Known::protocol` is `wire::FIRST` for these messages.
+
 ## Tests
 
 `first/tests.rs` needs the ZIP file. It plays on Raindance in `first/tests/play.rs`: a flag taken home, a purchase at a station, things dropped and picked up, landings, explosions, areas, each weapon fired at another player, every lift and door of all missions, turrets that shoot at one team and not at the other, and vehicles that are bought, flown, crashed and left. It starts all missions as a server and lets two players join, spawn, die and come back. It reads every file of each kind, loads all missions, compares the light of the ground with the sun, checks that stations stand on floors and that players land at all 2,370 places where they can start, and saves pictures as `target/pictures/first-*.ppm`.

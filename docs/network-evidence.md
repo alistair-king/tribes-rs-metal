@@ -131,3 +131,15 @@ From the recordings, unless it says otherwise. Our server does the same.
 - **`maxSteerinAngle`** is spelled like this in the original. The stock scripts write `maxSteeringAngle`, which does nothing. All recordings agree: every wheeled and hover vehicle has 0.785, every flying one π, and never the number in the script.
 
 The time without an answer after which a player is dropped, and how urgent an object is are our choice. They follow Torque's documented behaviour and were not read from the program.
+
+## Recordings of the first Tribes
+
+The layouts are in [`src/first/wire.txt`](../crates/engine/src/first/wire.txt). We read them in the disassembly of the reader of every class, in the program from the installer.
+
+**The file.** Two 32-bit numbers for the server and the player, then blocks until the time `0xffffffff`. A block is the time in milliseconds and a kind. Kind 255 is a packet with a 16-bit size. Kind 1 is what the player did: either a move of 32 bytes, each 32 ms, or a change of the view's width.
+
+**A packet.** It has no header of its own and no numbers for what arrived. After up to two pairs of rates come three parts, each with a flag in front: events, what the server says to this player, and objects. Text is packed as in Tribes 2, with the same table of letters. How many bits the number of a datablock has depends on how many of its kind the server has announced.
+
+**Checks.** The 15 recordings that come with the game have 39,065 packets. All end where they should, with fewer than 8 bits left. The last byte isn't filled up with zeros, so what is left there says nothing. In one recording, 2,631 values of datablocks agree with the scripts of the installer, and 46 don't. Of those, some come from another version of the scripts, such as a price of 500 instead of 125. The others hold something else than the script's value: projectiles are sent as their kind and number, and the range of a grenade as a speed.
+
+**Not confirmed.** Of the 33 classes of objects and 23 of events that we know, 27 and 17 appear in the recordings. The others are only read from the program. Where scripts have no name for a field, ours is a guess.

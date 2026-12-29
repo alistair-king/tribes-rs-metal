@@ -1,0 +1,296 @@
+# Bit layouts of the first Tribes, version 1.11. See docs/network-evidence.md.
+#
+# The marks are those of network/wire.txt. These are new:
+#
+# 514:Turret       a class with its number. Events count from 1024
+# name!=V{ A }     A if the value isn't V
+# xN               direction: two parts of N bits and the sign of the third
+# v                direction in one byte    r  the same after a length, 0 has none
+#
+# Names of datablock fields are those of the scripts. A number for a sound or an
+# explosion is -1 if there is none.
+
+objects 1:SimVolume 2:SimTerrain 3:SimPalette 6:SimLight 514:Turret 522:InteriorShape
+objects 523:Debris 524:DebrisCloud 534:Snowfall 535:Explosion 536:Player 539:Marker
+objects 542:Mine 543:Trigger 544:Moveable 545:StaticShape 547:Flier 553:Sensor 554:Item
+objects 556:Vehicle 559:Planet 560:Sky 561:ObserverCamera 562:StarField 600:Bullet
+objects 601:Grenade 602:RocketDumb 603:LaserProjectile 604:TargetLaser 605:SeekingMissile
+objects 606:Lightning 607:RepairEffect 716:MissionCenterPos
+datablocks 0:SoundProfileData 1:SoundData 2:DamageSkinData 3:PlayerData 4:StaticShapeData
+datablocks 5:ItemData 6:ItemImageData 7:MoveableData 8:SensorData 9:VehicleData 10:FlierData
+datablocks 13:ProjectileData 14:BulletData 15:GrenadeData 16:RocketData 17:LaserData
+datablocks 19:TurretData 20:ExplosionData 21:MarkerData 22:DebrisData 23:MineData
+datablocks 24:TargetLaserData 25:SeekingMissileData 26:TriggerData 28:LightningData
+datablocks 29:RepairEffectData 30:IRCChannel
+events 1:SimMessageEvent 8:RemoteCommandEvent 15:SoundFileEvent 33:RemoteCreateEvent
+events 35:SoundSequenceEvent 37:PathEvent 75:PlayerAddEvent 76:PlayerRemoveEvent 77:DeltaScoreEvent
+events 79:TeamAddEvent 80:MissionResetEvent 82:PlayerTeamChangeEvent 83:PlayerSayEvent
+events 85:PlayerCommandEvent 86:PlayerSelectCmdrEvent 88:DataBlockEvent
+events 89:TeamObjectiveEvent 92:LocSoundEvent 93:TargetNameEvent 95:VoiceEvent 96:SoundEvent
+events 97:PingPLEvent 98:PlayerSkinEvent
+
+# ---- Datablocks ----
+
+SoundProfileData
+  flags:i6 baseVolume:f10 coneInsideAngle?:f10*360 coneOutsideAngle?:f10*360 coneVector?:x10
+  coneOutsideVolume?:w minDistance?:w maxDistance?:w
+SoundData
+  wavFileName:S priority:f6 profile:i8+-1
+DamageSkinData
+  bmpName[10]:S
+GameBaseData
+  mapFilter:s8 mapIcon:S description:S
+TriggerData : GameBaseData
+IRCChannel : GameBaseData
+MarkerData : GameBaseData
+  shapeFile:S
+ShapeBaseData : GameBaseData
+  shapeFile:S shieldShapeName:S validateShape:i8+-1 shadowDetailMask:i8 explosionId:i8+-1
+  damageSkinData:i8+-1 debrisId:w maxEnergy:w
+  *16{ ?{ @slot sequence:S sequenceSound:i8+-1 } } isPerspective:b
+PlayerData : ShapeBaseData
+  flameShapeName:S *51{ anim:S animSound?:i8+-1 animForward:b animView:i4 animPriority:i4 }
+  minDamageSpeed:w jetEnergyDrain:w maxForwardSpeed:f10*64 maxBackwardSpeed:f10*64
+  maxSideSpeed:f10*64 canCrouch:b maxJetSideForceFactor:f8 groundForce:w groundTraction:w
+  maxJetForwardVelocity:w jumpSurfaceMinDot:f8 jumpImpulse:w mass:w drag:w density:w
+  jetForce:w jetSound:i8+-1 *15{ rFootSounds:i8+-1 lFootSounds:i8+-1 } footPrints[2]:w
+  boxWidth:w boxDepth:w boxNormalHeight:w boxCrouchHeight:w
+StaticBaseData : ShapeBaseData
+  sfxAmbient:i8+-1 isTranslucent:b disableCollision:b
+StaticShapeData : StaticBaseData
+ItemData : ShapeBaseData
+  imageType:w price:w mass:w drag:w density:w friction:w elasticity:w hudIcon:S
+  showInventory:b showWeaponBar:b hiliteOnActive:b heading:S lightType:w lightRadius:w
+  lightTime:w lightColor[3]:w
+MineData : ItemData
+ItemImageData : GameBaseData
+  shapeFile:S projectileType[2]:w mountPoint:w mountOffset[3]:w mountRotation[3]:w
+  firstPerson:b weaponType:w ammoType:w activateTime:w fireTime:w reloadTime:w spinUpTime:w
+  spinDownTime:w mass:w sfxActivate:i8+-1 sfxFire:i8+-1 sfxReady:i8+-1 sfxReload:i8+-1
+  sfxSpinUp:i8+-1 sfxSpinDown:i8+-1 lightType:w lightRadius:w lightTime:w lightColor[3]:w
+  minEnergy:w maxEnergy:w
+MoveableData : StaticBaseData
+  displace:b blockForward:b blockBackward:b sfxStart:i8+-1 sfxStop:i8+-1 sfxRun:i8+-1
+  sfxBlocked:i8+-1 speed:w
+SensorData : StaticBaseData
+  range:w dopplerVelocity:w supression:b pinger:b
+TurretData : SensorData
+  projectileType[2]:w gunRange:w speed:w speedModifier:w FOV:w fireSound:i8+-1
+  activationSound:i8+-1 deactivateSound:i8+-1 whirSound:i8+-1 isSustained:b
+VehicleData : StaticBaseData
+  mass:w drag:w density:w maxSpeed:w minSpeed:w visibleDriver:y driverPose:w fireSound:i8+-1
+  damageSound:i8+-1 mountSound:i8+-1 dismountSound:i8+-1 idleSound:i8+-1 moveSound:i8+-1
+  *4{ suspension[3]:w }
+FlierData : VehicleData
+  maxBank:w maxPitch:w lift:w maxAlt:w maxVertical:w accel:w groundDamageScale:w
+ProjectileData : GameBaseData
+  bulletShapeName:S explosionTag:w expRandCycle:w collideWithOwner:b ownerGraceMS:w
+  collisionRadius:w mass:w maxLevelFlightDist:w terminalVelocity:w acceleration:w totalTime:w
+  liveTime:w projSpecialTime:w isVisible:b lightRange:w lightColor[3]:w soundId:w
+  explosionRadius:w
+BulletData : ProjectileData
+  rotationPeriod:w bulletHoleIndex:w tracerLength:w
+GrenadeData : ProjectileData
+  elasticity:w smokeName:S
+RocketData : ProjectileData
+  trailType:w trailString:S trailLength:w trailWidth:w
+LaserData : ProjectileData
+  laserBitmapName:S hitName:S detachFromShooter:b
+TargetLaserData : LaserData
+SeekingMissileData : ProjectileData
+  smokeDist:w seekingTurningRadius:w nonSeekingTurningRadius:w
+LightningData : ProjectileData
+  segmentDivisions:w numSegments:w updateTime:w skipPercent:w displaceBias:w beamWidth:w
+  bitmapName:S
+RepairEffectData : LightningData
+ExplosionData : GameBaseData
+  shapeName:S soundId:w timeScale:w faceCamera:b randomSpin:b
+  hasLight?{ lightRange:w timeZero:w timeOne:w *3{ colors[3]:w } radFactors[3]:w }
+  shiftPosition:b
+DebrisData : GameBaseData
+  type:w pShapeName:S imageType:w imageSortValue:w mass:w elasticity:w friction:w center[3]:w
+  collisionMask:w knockMask:w animationSequence:w animRestartTime:w minTimeout:w maxTimeout:w
+  explodeOnBounce:w damage:w damageThreshold:w spawnedDebrisMask:w spawnedDebrisStrength:w
+  spawnedDebrisRadius:w spawnedExplosionID:w p:w explodeOnRest:b collisionDetail:i2
+
+# ---- Objects ----
+
+SimVolume
+  file:S
+SimPalette
+  file:S
+SimTerrain
+  file?:S ?{ scale[4]:w } ?{ context[2]:w } ?{ visible[6]:w } ?{ haze[5]:w } perspective:b
+  detail?:w
+SimLight
+  on?:b type?:i3 range?:w ?{ color[3]:w } ?{ position[3]:w } ?{ attenuation[3]:w }
+  ?{ direction[3]:w }
+Sky
+  file:S color[3]:w hazeColor[3]:w size:w textures:w *16{ texture:i4 }
+StarField
+  inFrontOfSky:b colored:b color[9]:w rotate:b
+Planet
+  file:S azimuth:w incidence:w castShadows:y lensFlare:y intensity[3]:w ambient[3]:w
+  distance:w size:w
+Snowfall
+  intensity?:w ?{ wind[3]:w } rain:b on:b
+MissionCenterPos
+  x:w y:w width:w height:w
+GameBase
+  ?{ team:i4 owner?:i7 control?:i7 }
+ObserverCamera : GameBase
+Trigger
+  ?{ matrix[13]:w } ?{ box[6]:w }
+Marker : GameBase
+  ?{ @datablock } ?{ position[3]:w rotation[3]:w }
+InteriorShape : GameBase
+  ?{ file:S skin:s2 position[3]:w rotation[3]:w shapes:w *shapes{ material:w } lights:w
+     *lights{ light[4]:w } linked:b
+   | ?{ position[3]:w rotation[3]:w } ?{ @lights } ?{ hidden:b } }
+Explosion : GameBase
+Debris : GameBase
+  matrix[13]:w velocity[3]:w spin[3]:w
+  ?{ @datablock scale:w name:S timeout?:y mask?:i4 fade?:y }
+DebrisCloud
+  a:y b:w position[3]:w c:y d:r e:y angle:y angle!=255{ way:v } f:r g:y mask?:i20
+ShapeBase : GameBase
+  ?{ shieldDirection:x7 shieldHeight:f8 }
+  ?{ *3{ ?{ @slot sequence:i4 state:i2 forward:b playing:b } } } ?{ fadeOut:b }
+StaticBase : ShapeBase
+  ?{ position[3]:w rotation[3]:w }
+  ?{ destroyed:b destroyed=0{ disabled:b } damage:f6 } active?:b
+StaticShape : StaticBase
+  ?{ @datablock mapName?:i7 }
+Sensor : StaticBase
+  ?{ @datablock }
+Turret
+  gone:b gone=0{ @turret }
+turret : Sensor
+  yaw?:f8 pitch?:f8 shot?:i2 state?:i4 firing:b
+Moveable : StaticBase
+  @initial{ @datablock } waypoint?:i8 ?{ status:i4 place:w }
+  ?{ forward:b direction:i4 blocked:i2 }
+Item : StaticBase
+  ?{ @datablock mapName?:i7 thrownBy?:i10 rotates:b collides:b }
+  turn?:f8 ?{ itemPosition[3]:w } rests:b rests=0{ ?{ velocity[3]:w } }
+Mine : Item
+Vehicle
+  gone:b gone=0{ @vehicle }
+vehicle : StaticBase
+  @initial{ @datablock }
+  ?{ vehiclePosition[3]:w vehicleRotation[3]:w
+     ?{ @move speed:f10 turn:w ticks:i4 } }
+  ?{ thrust:f10 wantedSpeed:f10 } shot?:i2 vehicleDamage?:f6 state?:i2
+Flier : Vehicle
+Player : ShapeBase
+  ?{ @datablock crouched:b }
+  ?{ ?{ mount:i10 mountPoint:i5 } }
+  ?{ dead?{ blown:b blown=0{ deathAnimation:i6 } } dead=0{ damage:f6 } }
+  ?{ pitch:g5 position[3]:w ?{ speed:i17 direction:x10 } contact:b yaw:i9
+     @update{ @move energy:f7 ticks:i4 jumped:b } }
+  animation?:i6 rechargeRate?:w visibleToTeam:b firingPose:b
+  ?{ *8{ ?{ @slot image:i8+-1 imageTeam?:i3 trigger:b ammo:b fireCount:i3
+     @initial{ firing:b } } } }
+Projectile : GameBase
+  gone:b gone=0{ ?{ @explode } }
+projectile
+  @datablock shooter?:i10
+Bullet : Projectile
+  ?{ @projectile position[3]:w time:i15 direction:x20 speed:i14 }
+explode.Bullet
+  at:i15 normal:x6 @explosion
+Grenade : Projectile
+  ?{ @projectile position[3]:w velocity[3]:w
+   | ?{ position[3]:w } ?{ velocity[3]:w | direction:x9 } bounce?:i4 }
+RocketDumb : Projectile
+  ?{ @projectile position[3]:w velocity[3]:w | ?{ position[3]:w } trail:b }
+explode.RocketDumb
+  inAir:b inAir=0{ position[3]:w normal:x5 @explosion }
+SeekingMissile : Projectile
+  ?{ @projectile position[3]:w velocity[3]:w | ?{ position[3]:w } }
+explode.SeekingMissile = explode.RocketDumb
+LaserProjectile : Projectile
+  ?{ @projectile @muzzle hit:b end[3]:w energy:f5 }
+TargetLaser : Projectile
+  ?{ @projectile position[3]:w end[3]:w client:i10 team:i3 hit:b | position[3]:w end[3]:w hit:b }
+Lightning : Projectile
+  ?{ @projectile ?{ target:i10 offset[3]:w } | ?{ ?{ target:i10 offset[3]:w } } }
+RepairEffect : Lightning
+
+# ---- What is sent about the object that the player steers ----
+
+control.Player
+  image:i2 turn:w ?{ position[3]:w velocity[3]:w } pitch:w energy:w contact:b jetting:b
+  recharge:f7 firing:b ticks:i4
+control.Vehicle
+  image:i2 rotation[3]:w turning[3]:w position[3]:w speed:f16 wantedSpeed:f16 energy:f16
+  damage:f6 shot:i2 state:i2
+control.Flier : control.Vehicle
+  roll:w lift:w landed:b
+control.Turret
+  yaw:w pitch:w shot:i2 firing:b state:i4 energy:w
+control.ObserverCamera
+  position[3]:w mode:i3 mode=0,1,2{ rotation[3]:w }
+  mode=3{ target:i10 orbit[3]:w } mode=4{ rotation[3]:w orbit[3]:w }
+
+# ---- Events ----
+
+target
+  ?{ index:i10 | ?{ ownIndex:i10 | id:w } }
+SimMessageEvent : target
+  ?{ message:i1 | ?{ message:i4 | ?{ message:i8 | ?{ message:i16 | ?{ message:w } } } } }
+RemoteCommandEvent
+  count:i5+-1 function:S *count{ arg:S }
+SoundFileEvent : target
+  kind:i2 file:S flags:w ?{ position[3]:g24 }
+SoundSequenceEvent : target
+  sound:w part:i6 ?{ matrix[13]:w }
+PathEvent : target
+  path:w ?{ loops:b points:w *points{ position[3]:w rotation[3]:w more[6]:w } }
+PlayerAddEvent
+  client:w own:b name:S skin:S voice:S gender:i1 team:w info?:i3
+PlayerRemoveEvent
+  client:i7
+DeltaScoreEvent
+  isTeam:b isTeam=1{ team:i4+-1 } isTeam=0{ client:i7 } score:w text:S
+TeamAddEvent
+  team:w score:w name:S skin:S
+MissionResetEvent
+PlayerTeamChangeEvent
+  client:i7 team:i4+-1
+PlayerSayEvent
+  sender:i12 channel:i5 text:S
+PlayerCommandEvent
+  client:i10 status:i2 answered:b
+  answered=0{ ?{ commander:i10 icon:i6 waypoint?:i8 x:i10 y:i10 } }
+  ownText:b ownText=1{ text?:S }
+PlayerSelectCmdrEvent
+  client:i7 commander?:i7
+DataBlockEvent
+  type:i6 count:i8 index:i8 @data
+TeamObjectiveEvent
+  line:w text:S
+LocSoundEvent
+  sound:i8+-1 ?{ direction:x8 distance:f9 }
+TargetNameEvent
+  target:i7 name:S
+VoiceEvent
+  client:i7 file:S
+SoundEvent
+  object:i10 slot:i2 sound:i8+-1
+PingPLEvent
+  count:i7 *count{ client:i7 ping:i8*4 loss:f6 }
+PlayerSkinEvent
+  client:i7 skin:S
+
+# ---- Around them ----
+
+move
+  forward:f4 back:f4 left:f4 right:f4 jet:b jump:b crouch:b
+packet
+  mode:i3 firstPerson:b acknowledged:w
+  ?{ damageFlash:f8 control:i10 control!=1023{ @control }
+     mode=4{ ~{ team:i4 seen?:w shown?:w } }
+     clearItems:b ~{ item:i8 change:s10 }
+     mode=2{ from:i8 ~{ @targets } }
+     mode=1{ ?{ mapX:i10 mapY:i10 } ~{ flags:i3 changed:w } } }

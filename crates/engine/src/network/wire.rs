@@ -1,6 +1,8 @@
 //! Reads and writes the bit layouts in `wire.txt`. The table is the only place
-//! that knows them.
+//! that knows them. The first Tribes has a table of its own.
 mod build;
+mod first;
+
 mod write;
 
 pub use build::{build, Ask, Built, Unit};
@@ -115,6 +117,12 @@ pub struct Known {
     pub direct: bool,
     /// How many wheels a model has.
     pub wheels: Option<Wheels>,
+    /// In the first Tribes, how many datablocks there are of each kind.
+    pub counts: HashMap<u32, u32>,
+    /// And how many lights each building has.
+    pub lights: HashMap<u32, u32>,
+    /// The object that is being read.
+    pub object: u32,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Ghost {
@@ -137,6 +145,9 @@ enum Step {
     Repeat(Count, Vec<Step>),
     While(Vec<Step>),
     When(&'static str, Vec<u32>, Vec<Step>),
+    /// If a value is not this one.
+    Unless(&'static str, u32, Vec<Step>),
+
     /// If the object is new, or if it is not.
     New(bool, Vec<Step>),
     Code(&'static str),
@@ -173,15 +184,30 @@ struct Classes {
     names: Vec<&'static str>,
     numbers: HashMap<&'static str, u32>,
 }
+/// Stands for the protocol of the first Tribes.
+pub const FIRST: u32 = 1;
 static TABLE: LazyLock<Table> = LazyLock::new(|| Table::parse(include_str!("wire.txt")));
+static FIRST_TABLE: LazyLock<Table> =
+    LazyLock::new(|| Table::parse(include_str!("../first/wire.txt")));
+fn table(protocol: u32) -> &'static Table {
+    if protocol == FIRST {
+        &FIRST_TABLE
+    } else {
+        &TABLE
+    }
+}
 
 pub fn object_class(protocol: u32, number: u32) -> Read<&'static str> {
     class(List::Objects, protocol, number)
 }
 /// What is sent about an object of this class to the player who steers it.
-pub fn control_layout(class: &str) -> Option<&'static str> {
-    let mut layouts = TABLE.layouts.keys().copied();
-    layouts.find(|name| name.strip_prefix("control.") == Some(class))
+pub fn control_layout(protocol: u32, class: &str) -> Option<&'static str> {
+    layout_of(protocol, "control.", class)
+}
+/// The layout of a part of a class.
+fn layout_of(protocol: u32, part: &str, class: &str) -> Option<&'static str> {
+    let mut layouts = table(protocol).layouts.keys().copied();
+    layouts.find(|name| name.strip_prefix(part) == Some(class))
 }
 pub fn datablock_class(protocol: u32, number: u32) -> Read<&'static str> {
     class(List::Datablocks, protocol, number)
@@ -190,10 +216,11 @@ pub fn event_class(protocol: u32, number: u32) -> Read<&'static str> {
     class(List::Events, protocol, number)
 }
 fn classes(list: List, protocol: u32) -> &'static Classes {
-    &TABLE.classes[list as usize][usize::from(protocol != 48)]
+    &table(protocol).classes[list as usize][usize::from(protocol != 48)]
 }
 fn class(list: List, protocol: u32, number: u32) -> Read<&'static str> {
     let name = classes(list, protocol).names.get(number as usize).copied();
+    let name = name.filter(|name| !name.is_empty());
     name.ok_or_else(|| format!("there is no class {number}"))
 }
 
@@ -231,8 +258,16 @@ impl Table {
                 };
                 for (classes, protocol) in table.classes[list as usize].iter_mut().zip(["48", "51"])
                 {
-                    if only.is_none_or(|only| only == protocol) {
+                    // In the first Tribes, numbers have gaps.
+                    let number = only.filter(|only| !matches!(*only, "48" | "51"));
+                    if let Some(number) = number.map(|n| n.parse::<usize>().expect("a number")) {
+                        let end = classes.names.len().max(number + 1);
+                        classes.names.resize(end, "");
+                        classes.names[number] = name;
+                        classes.numbers.insert(name, number as u32);
+                    } else if only.is_none_or(|only| only == protocol) {
                         let number = classes.names.len() as u32;
+
                         classes.numbers.entry(name).or_insert(number);
                         classes.names.push(name);
                     }
@@ -269,6 +304,10 @@ fn steps(words: &mut dyn Iterator<Item = &'static str>) -> (Vec<Step>, bool) {
                 (Some(count), _) => {
                     let fixed = count.parse().map(Count::Fixed);
                     Step::Repeat(fixed.unwrap_or(Count::Field(count)), body)
+                }
+                (_, Some((name, value))) if name.ends_with('!') => {
+                    let value = value.parse().expect("a number");
+                    Step::Unless(name.trim_end_matches('!'), value, body)
                 }
                 (_, Some((name, values))) => {
                     let values = values.split(',').map(|n| n.parse().expect("a number"));
@@ -338,7 +377,8 @@ struct Reading<'a, 'b> {
 }
 impl Reading<'_, '_> {
     fn layout(&mut self, class: &str) -> Read<()> {
-        let layout = TABLE.layouts.get(class);
+        let layout = table(self.known.protocol).layouts.get(class);
+
         let layout = layout.ok_or_else(|| format!("no layout for {class}"))?;
         if let Some(parent) = layout.parent {
             self.layout(parent)?;
@@ -387,6 +427,11 @@ impl Reading<'_, '_> {
                         self.steps(body)?;
                     }
                 }
+                Step::Unless(name, value, body) => {
+                    if self.record.last(name)? != *value {
+                        self.steps(body)?;
+                    }
+                }
                 Step::New(new, body) => {
                     if *new == self.new {
                         self.steps(body)?;
@@ -425,6 +470,8 @@ impl Reading<'_, '_> {
             'w' => return Ok(Value::Word(bits.int(32)?)),
             'S' => return bits.text().map(Value::Text),
             'n' => return bits.direction(width).map(Value::Place),
+            'x' | 'v' | 'r' => return first::way(bits, field).map(Value::Place),
+
             'P' => return bits.near(self.known.origin, 0.01).map(Value::Place),
             'Q' => return bits.near(self.known.origin, 0.5).map(Value::Place),
             'O' => {
@@ -463,6 +510,9 @@ impl Reading<'_, '_> {
         Ok(())
     }
     fn code(&mut self, name: &'static str) -> Read<()> {
+        if self.known.protocol == FIRST && name != "slot" {
+            return self.first(name);
+        }
         match name {
             "control" => {
                 let index = self.record.last(match self.record.class {
@@ -475,7 +525,8 @@ impl Reading<'_, '_> {
                 if self.record.class == "packet" {
                     self.known.control = Some(index);
                 }
-                let class = control_layout(ghost.class).ok_or("this class can't be controlled")?;
+                let class = control_layout(self.known.protocol, ghost.class)
+                    .ok_or("this class can't be controlled")?;
                 self.inner("state", class, false)
             }
             // Not in the bits. Both sides know it.

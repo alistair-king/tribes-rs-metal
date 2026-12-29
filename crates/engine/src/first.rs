@@ -22,6 +22,7 @@ pub mod player;
 mod posture;
 pub mod program;
 mod ray;
+pub mod recording;
 mod scene;
 pub mod screen;
 mod sensors;

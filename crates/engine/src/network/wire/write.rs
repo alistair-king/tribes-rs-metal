@@ -119,7 +119,7 @@ impl Writing<'_> {
                 }
                 Step::New(new, _) if *new != self.new => Starts::Later,
                 Step::When("protocol", _, body) | Step::New(_, body) => self.starts(body, at, slot),
-                Step::When(_, _, body) => self.maybe(body, at, slot),
+                Step::When(_, _, body) | Step::Unless(_, _, body) => self.maybe(body, at, slot),
                 Step::Repeat(_, body) | Step::While(body) => self.maybe(body, at, None),
                 Step::Code("slot") => {
                     let ours = slot.is_none_or(|slot| *value == Value::Number(slot.into()));
@@ -163,7 +163,7 @@ impl Writing<'_> {
     }
 
     fn layout(&mut self, class: &str) -> Read<()> {
-        let layout = TABLE.layouts.get(class);
+        let layout = table(self.known.protocol).layouts.get(class);
         let layout = layout.ok_or_else(|| format!("no layout for {class}"))?;
         if let Some(parent) = layout.parent {
             self.layout(parent)?;
@@ -214,6 +214,11 @@ impl Writing<'_> {
                         _ => self.last(name)?,
                     };
                     if values.contains(&value) {
+                        self.steps(body)?;
+                    }
+                }
+                Step::Unless(name, value, body) => {
+                    if self.last(name)? != *value {
                         self.steps(body)?;
                     }
                 }

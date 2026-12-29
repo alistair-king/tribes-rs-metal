@@ -39,6 +39,8 @@ The table has one layout for each class, and the lists that give classes their n
 
 `wire::build`, in `wire/build.rs`, makes such a record. It walks through a layout and asks for one value after the other. The answer comes from a function of the caller, so this module still knows nothing about the game. The result is a list of units. A unit is what a server can leave out of an update if nothing in it changed.
 
+The first Tribes has a table of its own, `first/wire.txt`. The number `wire::FIRST` as the protocol selects it. See [first.md](first.md#recordings).
+
 ## `greeting.rs` and `link.rs`
 
 `greeting.rs` has the messages before and after a game: asking for a place, the answer, the refusal and the goodbye.

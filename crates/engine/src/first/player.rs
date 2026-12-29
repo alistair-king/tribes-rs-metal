@@ -84,7 +84,7 @@ impl Armor {
 }
 
 /// What the player wants during one tick.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Move {
     /// To the right and forward, from -1 to 1.
     pub way: [f32; 2],

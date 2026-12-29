@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.13 — 2026-12-29
+
+### Added
+
+- The first Tribes, step 8, part 1: recordings can be read. All 39,065 packets of the 15 recordings that come with the game are understood to their last bit. They can't be watched yet.
+
 ## 0.3.12 — 2026-12-29
 
 ### Added

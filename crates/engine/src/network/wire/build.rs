@@ -145,7 +145,7 @@ impl Building<'_> {
         })
     }
     fn layout(&mut self, class: &'static str) {
-        let layout = &TABLE.layouts[class];
+        let layout = &table(self.protocol).layouts[class];
         if let Some(parent) = layout.parent {
             self.layout(parent);
         }
@@ -225,7 +225,7 @@ impl Building<'_> {
                         self.push("wheel", wheel);
                     }
                 }
-                Step::New(..) | Step::While(_) | Step::Code(_) => {}
+                Step::New(..) | Step::While(_) | Step::Unless(..) | Step::Code(_) => {}
             }
         }
     }

@@ -1,5 +1,6 @@
 //! What needs the game itself.
 mod play;
+mod recordings;
 mod screen;
 mod training;
 

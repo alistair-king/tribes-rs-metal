@@ -25,7 +25,7 @@ impl Teller<'_> {
     pub fn control(&self, id: u32) -> Record {
         let class = wire::known_class(wire::List::Objects, PROTOCOL, &self.vm.host.class(id).name);
         let class = class.expect("a class that is sent").1;
-        let class = wire::control_layout(class).unwrap_or("control.ShapeBase");
+        let class = wire::control_layout(51, class).unwrap_or("control.ShapeBase");
         let built = wire::build(PROTOCOL, class, false, &|ask| self.exact(id, ask));
         built.record(|_| true)
     }
