@@ -8,7 +8,7 @@ use super::{
     Pace,
 };
 use crate::{
-    first::world::World,
+    first::{player::Move, world::World},
     network::{
         bits::Writer,
         wire::{Known, FIRST},
@@ -16,6 +16,7 @@ use crate::{
     vm::Vm,
 };
 use std::{
+    collections::VecDeque,
     hash::{BuildHasher, RandomState},
     io,
     net::{Ipv4Addr, SocketAddr},
@@ -34,6 +35,8 @@ pub struct Call {
     /// The number of the next move.
     count: u32,
     wishes: Vec<Wish>,
+    /// Numbers of the items to use, one with each move.
+    items: VecDeque<u8>,
 }
 /// What the server says.
 pub enum Said {
@@ -76,6 +79,7 @@ impl Call {
             pace: Pace::new(vm),
             count: 0,
             wishes: Vec::new(),
+            items: VecDeque::new(),
         })
     }
     /// All that the server said since the last tick.
@@ -117,11 +121,15 @@ impl Call {
     }
     /// Run a function of the server.
     pub fn ask(&mut self, name: &str, args: &[Rc<str>]) {
-        self.post.push(link::remote(name, args));
+        let item = args.first().and_then(|item| item.parse().ok());
+        match item.filter(|_| name.eq_ignore_ascii_case("useItem")) {
+            Some(item) => self.items.push_back(item),
+            None => self.post.push(link::remote(name, args)),
+        }
     }
     /// The server gets all moves until it says that it knows them.
-    pub fn go(&mut self, wish: Wish) {
-        self.wishes.push(wish);
+    pub fn go(&mut self, wish: Move) {
+        self.wishes.push((wish, self.items.pop_front()));
         self.count += 1;
     }
     /// Too many moves are on their way to add another one.

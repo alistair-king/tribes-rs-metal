@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.19 — 2026-12-29
+
+### Added
+
+- The first Tribes, step 9, part 4: playing on the server of another program, from the original menu and with all of its pages. Tests walk, jump, fly, shoot, talk, shop, buy and fly a vehicle, give orders on the map, die, take a flag home, go on to the next mission and leave, also with one in six packets lost. Another test has a player who hosts and one who joins. For now, only programs on the same Mac can connect.
+
+### Fixed
+
+- The first Tribes: the menus for chat and orders were empty from the second match on, and after watching a recording.
+
 ## 0.3.18 — 2026-12-29
 
 ### Added

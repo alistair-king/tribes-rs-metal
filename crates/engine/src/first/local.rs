@@ -284,6 +284,7 @@ pub(super) fn disconnect(vm: &mut Vm<World>) {
     }
     vm.host.local = Local {
         keys: std::mem::take(&mut vm.host.local.keys),
+        chat: chat::next(&mut vm.host),
         ..Local::default()
     };
 }

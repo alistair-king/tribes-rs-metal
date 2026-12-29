@@ -128,7 +128,7 @@ A server of the first game waits for others when its scripts make a `FearCSDeleg
 - **`first/net/news.rs`**: `News` posts events when something changed: teams, people, scores, orders, objectives, names, messages. Data blocks come once. `paths` are the ways of lifts, `heard` the sounds of scripts.
 - **`first/net/data.rs`**: data blocks as messages (`record`) and back (`fields`).
 - Shots that ended, and vehicles and mines that blew up, stay in `World::remains` for two seconds, so that players elsewhere still hear how they ended.
-- **`first/net/call.rs`**: `Call` is the way to a server. A `Mirror` takes its messages from there, or from a recording. Moves are sent again until the server knows them.
+- **`first/net/call.rs`**: `Call` is the way to a server. A `Mirror` takes its messages from there, or from a recording. Moves are sent again until the server knows them. An item that the player uses goes with the next move, as in the original.
 - `Pace` in **`first/net.rs`** decides when to send and how much. Both sides agree on it.
 - **`network/wire/write.rs`** and **`write/first.rs`** write single messages, the exact opposite of `wire.rs` and `wire/first.rs`.
 

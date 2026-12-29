@@ -202,7 +202,7 @@ impl Mirror {
         // What the keys want waits, too, if the server is far behind.
         let wish = (!call.is_full()).then(|| {
             let wish = packet::rounded(local::wish(&mut vm.host.local));
-            call.go((wish, None));
+            call.go(wish);
             wish
         });
         call.speak(now, wide);

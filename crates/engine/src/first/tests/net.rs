@@ -1,9 +1,10 @@
 //! Our own programs with each other.
 use super::{
-    screen::{menu, pages},
+    screen::{input, menu, pages},
     *,
 };
 use crate::{
+    draw::{Game, Kind},
     first::{
         client,
         effects::Form,
@@ -181,13 +182,13 @@ fn a_connection_can_be_refused_or_ended() {
 }
 
 /// Two programs on this computer: a server, and a player in the menu.
-struct Pair {
-    server: Vm<World>,
-    player: Program,
+pub(super) struct Pair {
+    pub server: Vm<World>,
+    pub player: Program,
     folders: [PathBuf; 2],
 }
 impl Pair {
-    fn new(mission: &str) -> Self {
+    pub fn new(mission: &str) -> Self {
         let user = somebody();
         let mut server = Vm::new(World::default(), Vfs::open(&installed(), &user).unwrap());
         server::register(&mut server);
@@ -201,18 +202,18 @@ impl Pair {
             folders: [user, other],
         }
     }
-    fn address(&self) -> SocketAddr {
+    pub fn address(&self) -> SocketAddr {
         let host = self.server.host.net.host.as_ref();
         host.and_then(|host| host.address()).expect("a port")
     }
-    fn wait(&mut self, seconds: f64) {
+    pub fn wait(&mut self, seconds: f64) {
         for _ in 0..(seconds / 0.032) as u32 {
-            self.player.advance(0.032);
+            self.player.frame(0.032, [960., 600.]);
             server::advance(&mut self.server, 0.032);
         }
     }
     /// False if it didn't happen in time.
-    fn wait_until(&mut self, seconds: f64, is_so: impl Fn(&Self) -> bool) -> bool {
+    pub fn wait_until(&mut self, seconds: f64, is_so: impl Fn(&Self) -> bool) -> bool {
         (0..(seconds / 0.032) as u32).any(|_| {
             self.wait(0.033);
             is_so(self)
@@ -225,8 +226,28 @@ impl Pair {
         self.player.vm.eval_text(&script);
         self.wait(0.5);
     }
+    /// Hold a key or button of the player.
+    pub fn hold(&mut self, key: &'static str, seconds: f64) {
+        for down in [1, 0] {
+            self.press(key, down);
+            self.wait(if down == 1 { seconds } else { 0.1 });
+        }
+    }
+    pub fn press(&mut self, key: &'static str, down: u32) {
+        let kind = if key.starts_with("button") {
+            Kind::Button
+        } else {
+            Kind::Key
+        };
+        self.player.event(input(kind, key, 0, down));
+    }
+    /// The body of the player on the server.
+    pub fn body(&self) -> u32 {
+        let client = self.server.host.server.client_by_id(client::FIRST);
+        client.unwrap().owned.expect("a body")
+    }
     /// The clients on the server.
-    fn guests(&self) -> Vec<u32> {
+    pub fn guests(&self) -> Vec<u32> {
         self.server
             .host
             .server
@@ -242,7 +263,7 @@ impl Pair {
 }
 impl Pair {
     /// The objects that the player knows: here, and there.
-    fn known(&self) -> Vec<[u32; 2]> {
+    pub fn known(&self) -> Vec<[u32; 2]> {
         let host = self.server.host.net.host.as_ref().unwrap();
         let mirror = self.player.vm.host.mirror.as_ref().expect("a server");
         let known = host.known(client::FIRST).into_iter();
@@ -254,7 +275,7 @@ impl Pair {
             .collect()
     }
     /// Everything that the player knows has to be as the server has it.
-    fn compare(&self) -> BTreeMap<String, u32> {
+    pub fn compare(&self) -> BTreeMap<String, u32> {
         let (here, there) = (&self.server.host, &self.player.vm.host);
         let mut counts = BTreeMap::new();
         for [id, other] in self.known() {

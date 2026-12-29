@@ -60,6 +60,20 @@ impl Chat {
     }
 }
 
+/// The chat of the next match. Scripts fill the menus only once, at the start of
+/// the program.
+pub(super) fn next(world: &mut World) -> Chat {
+    let mut menus = std::mem::take(&mut world.local.chat.menus);
+    menus.retain(|id, _| world.is_a(*id, "ChatMenu"));
+    for menu in menus.values_mut() {
+        menu.set_mode(Mode::Off);
+    }
+    Chat {
+        menus,
+        ..Chat::default()
+    }
+}
+
 /// How a menu takes the keys.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Mode {
