@@ -4,11 +4,13 @@ use crate::{first::world::World, vm::Vm};
 
 /// A page has just opened.
 pub(super) fn opened(vm: &mut Vm<World>, page: u32) {
-    if &*vm.host.name(page) == "quitGui" {
+    // Scripts write these names in any case.
+    let name = vm.host.name(page);
+    if name.eq_ignore_ascii_case("quitGui") {
         vm.host.screens.wants_to_quit = true;
     }
     settings::opened(vm, page);
-    if &*vm.host.name(page) == "ConnectGui" {
+    if name.eq_ignore_ascii_case("ConnectGui") {
         let mode = vm.global("pref::PlayGameMode").to_ascii_uppercase();
         let choice = match &*mode {
             "HOST" => "IDGUI_CREATE_SERVER",
@@ -24,7 +26,10 @@ pub(super) fn opened(vm: &mut Vm<World>, page: u32) {
 pub(super) fn message(vm: &mut Vm<World>, number: u32) -> bool {
     let is = |vm: &Vm<World>, name: &str| vm.number_named(name) == Some(number);
     let pages = vm.host.pages();
-    let on = |name: &str| pages.first().is_some_and(|page| &**page == name);
+    let on = |name: &str| {
+        let page = pages.first();
+        page.is_some_and(|page| page.eq_ignore_ascii_case(name))
+    };
     if on("CreateServerGui") && is(vm, "IDCTG_SERVER_CREATE") {
         vm.eval_text("$SinglePlayer=false;createServer($pref::lastMission);");
         return true;
@@ -32,7 +37,7 @@ pub(super) fn message(vm: &mut Vm<World>, number: u32) -> bool {
     if on("JoinGameGui") {
         return servers::message(vm, number);
     }
-    if on("CommandGui") || on("commandGui") {
+    if on("CommandGui") {
         return map::message(vm, number);
     }
     if !on("PlayerSetupGui") {

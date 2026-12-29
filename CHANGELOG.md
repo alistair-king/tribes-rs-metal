@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.24 — 2026-12-29
+
+### Fixed
+
+- The first Tribes: JOIN GAME, REFRESH ALL and the buttons of the server details did nothing when the list was opened through the menu. The original scripts write the name of that page in another case there.
+
 ## 0.3.23 — 2026-12-29
 
 ### Added

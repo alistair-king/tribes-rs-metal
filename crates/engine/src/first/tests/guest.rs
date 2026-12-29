@@ -2,7 +2,7 @@
 use super::{
     net::Pair,
     screen::{
-        button, click, drag, failures, far, hold, input, load, menu, messages, named, pages, send,
+        button, click, drag, failures, far, hold, input, menu, messages, named, pages, send,
         steered, wait,
     },
     *,
@@ -500,7 +500,11 @@ fn a_server_is_found_and_joined() {
     let player = &mut pair.player;
     player.vm.host.net.address = Some(Ipv4Addr::LOCALHOST);
     player.vm.set_global("Server::Port", port.to_string());
-    load(player, "JoinGame");
+    // As NEXT on the page before does, which writes the name in another case.
+    player
+        .vm
+        .eval_text("$pref::PlayGameMode = \"JOIN\"; ConnectGui::ChooseGame();");
+    assert_ne!(player.vm.host.pages()[0].as_ref(), "JoinGameGui");
     let find = |player: &Program, tag: u32| {
         let screens = &player.vm.host.screens;
         let front = *screens.open.last().unwrap();

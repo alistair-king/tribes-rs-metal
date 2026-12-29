@@ -763,7 +763,7 @@ dependencies = [
 
 [[package]]
 name = "tribes"
-version = "0.3.23"
+version = "0.3.24"
 dependencies = [
  "tribes-engine",
  "tribes-mac",
@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "tribes-engine"
-version = "0.3.23"
+version = "0.3.24"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -788,11 +788,11 @@ dependencies = [
 
 [[package]]
 name = "tribes-frame"
-version = "0.3.23"
+version = "0.3.24"
 
 [[package]]
 name = "tribes-gpu"
-version = "0.3.23"
+version = "0.3.24"
 dependencies = [
  "tribes-frame",
  "wgpu",
@@ -800,14 +800,14 @@ dependencies = [
 
 [[package]]
 name = "tribes-mac"
-version = "0.3.23"
+version = "0.3.24"
 dependencies = [
  "tribes-frame",
 ]
 
 [[package]]
 name = "tribes-web"
-version = "0.3.23"
+version = "0.3.24"
 dependencies = [
  "js-sys",
  "tribes-engine",

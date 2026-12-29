@@ -58,7 +58,7 @@ pub(super) fn fill(vm: &mut Vm<World>) {
             vm.host.screens.at_mut(id).rect.size[1] = high;
             continue;
         }
-        let is_text = &*vm.host.name(id) == TEXT;
+        let is_text = vm.host.name(id).eq_ignore_ascii_case(TEXT);
         let control = vm.host.screens.at_mut(id);
         let text = match control.number("tag") {
             NAME => server.name.as_str().into(),
