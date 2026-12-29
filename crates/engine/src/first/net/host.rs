@@ -62,9 +62,10 @@ struct Guest {
     fires: bool,
 }
 impl Guest {
-    fn new(vm: &Vm<World>, client: u32, line: Line) -> Self {
+    fn new(vm: &Vm<World>, client: u32, line: Line, is_1_40: bool) -> Self {
         let known = [(); 2].map(|_| Known {
             protocol: FIRST,
+            is_1_40,
             ..Known::default()
         });
         Self {
@@ -200,6 +201,11 @@ impl Host {
     pub fn address(&self) -> Option<SocketAddr> {
         self.port.address()
     }
+    #[cfg(test)]
+    pub fn is_1_40(&self, client: u32) -> bool {
+        let mut guests = self.guests.values();
+        guests.any(|guest| guest.client == client && guest.known.iter().all(|k| k.is_1_40))
+    }
     /// The objects that a client knows, with their numbers.
     #[cfg(test)]
     pub fn known(&self, client: u32) -> Vec<(u32, u32)> {
@@ -249,15 +255,16 @@ impl Host {
             let packet = line.refuse(&letter::write_reason(mistake), now);
             return self.port.send(from, &packet);
         }
+        let is_1_40 = letter.is_1_40();
         let person = Person {
             name: free_name(&vm.host, letter.name),
             is_female: !letter.gender.eq_ignore_ascii_case("male"),
             voice: letter.voice.into(),
         };
         let client = client::arrive(vm, person, &port::print(from));
-        let packet = line.welcome(&letter::write_welcome(client, MANAGER), now);
+        let packet = line.welcome(&letter::write_welcome(client, MANAGER, is_1_40), now);
         self.port.send(from, &packet);
-        let guest = Guest::new(vm, client, line);
+        let guest = Guest::new(vm, client, line, is_1_40);
         self.guests.insert(from, guest);
     }
 }

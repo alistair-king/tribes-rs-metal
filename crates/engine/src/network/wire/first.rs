@@ -1,8 +1,11 @@
 //! What the layouts of the first Tribes need beyond the bits.
 use super::*;
 
-/// There are no datablocks of a kind.
-pub const NO_DATA: u32 = 0xff;
+/// There are no datablocks of a kind. Before version 1.40, only the first eight
+/// bits of it are sent.
+pub const NO_DATA: u32 = u32::MAX;
+/// More of one kind can only be a mistake.
+const MOST_DATA: u32 = 1 << 16;
 /// In front of the name of a model that players must have as the server has it:
 /// only its shape, or its textures, too.
 pub const MARKS: [char; 2] = ['\u{ff}', '\u{fe}'];
@@ -49,8 +52,11 @@ impl Reading<'_, '_> {
             "data" => {
                 let last = |name| self.record.last(name);
                 let (kind, count, index) = (last("type")?, last("count")?, last("index")?);
+                if count > MOST_DATA {
+                    return Err(format!("{count} datablocks of one kind"));
+                }
                 self.known.counts.insert(kind, count);
-                if index == NO_DATA {
+                if self.known.is_no_data(index) {
                     return Ok(());
                 }
                 self.inner("data", datablock_class(FIRST, kind)?, true)
@@ -148,6 +154,22 @@ impl Reading<'_, '_> {
     }
 }
 impl Known {
+    /// The bits of a number that got more of them with version 1.40.
+    pub(super) fn count_bits(&self, before: usize) -> usize {
+        if self.is_1_40 {
+            32
+        } else {
+            before
+        }
+    }
+    pub(super) fn is_no_data(&self, index: u32) -> bool {
+        let last = if self.is_1_40 {
+            NO_DATA
+        } else {
+            NO_DATA & 0xff
+        };
+        [last, NO_DATA].contains(&index)
+    }
     pub(super) fn data_bits(&self, kind: u32) -> usize {
         let count = self.counts.get(&kind).copied().unwrap_or(0);
         (u32::BITS - (count + 1).leading_zeros()) as usize

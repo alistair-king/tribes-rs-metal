@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.27 — 2026-12-29
+
+### Added
+
+- The first Tribes: the program now speaks version 1.40, too. Many servers on the internet refused us with "requires version 1.30", and one asked for 1.40. Servers with the messages of 1.11 and 1.30 work as before, because the server says which ones it uses. Our own servers let programs from 1.11 on join.
+
+### Fixed
+
+- The first Tribes: a server can have more than 255 data blocks of one kind, if both sides speak 1.40. Large mods need that.
+
 ## 0.3.26 — 2026-12-29
 
 ### Changed

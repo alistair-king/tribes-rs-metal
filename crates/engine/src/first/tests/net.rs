@@ -10,7 +10,7 @@ use crate::{
         effects::Form,
         net::{
             data, facts,
-            letter::Letter,
+            letter::{self, older, Letter},
             line::{Line, News, Silence},
             link::Link,
             port::loss,
@@ -22,7 +22,10 @@ use crate::{
         world::World,
     },
     matrix::Vector,
-    network::wire::Value,
+    network::{
+        bits::{Reader, Writer},
+        wire::{self, Known, Record, Value, FIRST, NO_DATA},
+    },
     vm::random,
 };
 use std::{
@@ -190,6 +193,57 @@ fn a_connection_can_be_refused_or_ended() {
     let (_, packet) = Line::ask(11, b"me", 0);
     let (mut own, _) = Line::ask(9, b"me", 0);
     assert_eq!(own.receive(&packet, 1), Default::default());
+}
+
+/// Servers before version 1.40 only send the two numbers.
+#[test]
+fn a_welcome_says_how_a_server_speaks() {
+    let read = |bytes: &[u8]| letter::read_welcome(bytes);
+    let old = letter::write_welcome(2050, 2048, false);
+    assert_eq!(old, [2, 8, 0, 0, 0, 8, 0, 0]);
+    assert_eq!(read(&old), Ok((2050, false)));
+    let new = letter::write_welcome(2050, 2048, true);
+    assert_eq!(new, [2, 8, 0, 0, 0, 8, 0, 0x80, 1, 1]);
+    assert_eq!(read(&new), Ok((2050, true)));
+    // What we don't know isn't guessed.
+    let later = [&new[..9], &[50, 1, 1]].concat();
+    assert!(read(&later).unwrap_err().contains("version 1.50"));
+    assert!(read(&new[..9]).is_err());
+    assert!(read(&old[..7]).is_err());
+}
+/// The numbers of data blocks, as versions 1.11 and 1.40 send them.
+#[test]
+fn data_blocks_have_wider_numbers_since_1_40() {
+    let block = |count: u32, index: u32| Record {
+        class: "DataBlockEvent",
+        fields: vec![
+            ("type", Value::Number(30.)),
+            ("count", Value::Number(count.into())),
+            ("index", Value::Number(index.into())),
+        ],
+    };
+    for (is_1_40, bytes) in [
+        (false, &[0x1e, 0xc0, 0x3f][..]),
+        (true, &[0x1e, 0, 0, 0, 0xc0, 0xff, 0xff, 0xff, 0x3f]),
+    ] {
+        let mut known = Known {
+            protocol: FIRST,
+            is_1_40,
+            ..Known::default()
+        };
+        let mut bits = Writer::default();
+        wire::write(&mut bits, &mut known, &block(0, NO_DATA), true).unwrap();
+        assert_eq!(bits.bytes, bytes);
+        let read = |bytes: &[u8], known: &mut Known| {
+            wire::read(&mut Reader::new(bytes), known, "DataBlockEvent", true)
+        };
+        assert_eq!(read(bytes, &mut known).unwrap().int("count"), Some(0));
+        // Nobody has so many.
+        let mut bits = Writer::default();
+        let many = block(1 << 20, NO_DATA);
+        wire::write(&mut bits, &mut known, &many, true).unwrap();
+        assert_eq!(read(&bits.bytes, &mut known).is_err(), is_1_40);
+    }
 }
 
 /// Two programs on this computer: a server, and a player in the menu.
@@ -420,6 +474,7 @@ fn a_letter_says_who_wants_to_join() {
         change(&mut letter);
         Letter::read(&letter.write()).unwrap().mistake()
     };
+    assert!(letter.is_1_40());
     assert_eq!(mistake(|l| l.release = "1.12".into()), None);
     let old = mistake(|l| l.release = "1.0".into()).unwrap();
     assert!(old.contains("version 1.11"));
@@ -638,8 +693,9 @@ fn explosions(world: &World) -> impl Iterator<Item = Vector> + '_ {
         .map(|effect| effect.at)
 }
 /// Someone fires every weapon next to a player elsewhere.
-fn a_fight_arrives(one_of: u32) {
+fn a_fight_arrives(one_of: u32, is_older: bool) {
     loss::ONE_OF.set(one_of);
+    older::IS_ON.set(is_older);
     let mut pair = Pair::new("BloodRunsCold");
     pair.join();
     // The match only begins after a while.
@@ -790,10 +846,10 @@ fn a_fight_arrives(one_of: u32) {
 #[test]
 #[ignore = "requires the first game"]
 fn a_fight_arrives_as_it_is() {
-    a_fight_arrives(0);
+    a_fight_arrives(0, false);
 }
 #[test]
 #[ignore = "requires the first game"]
 fn a_fight_arrives_although_packets_get_lost() {
-    a_fight_arrives(6);
+    a_fight_arrives(6, true);
 }

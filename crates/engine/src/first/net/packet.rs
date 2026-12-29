@@ -49,6 +49,8 @@ pub struct Request {
 pub struct Wishes {
     /// How many degrees the player sees from side to side.
     pub wide: f32,
+    /// They look at themselves from outside. Only version 1.40 says it.
+    pub is_outside: bool,
     /// The number of the first move. They go on until the server knows them.
     pub first: u32,
     pub moves: Vec<Wish>,
@@ -71,7 +73,7 @@ impl Request {
             request.events = Some(read_events(bits, known)?);
         }
         if bits.flag()? {
-            request.wishes = Some(Wishes::read(bits)?);
+            request.wishes = Some(Wishes::read(bits, known.is_1_40)?);
         }
         if bits.flag()? {
             return Err("only a server has objects".into());
@@ -88,15 +90,16 @@ impl Request {
         }
         bits.flag(self.wishes.is_some());
         if let Some(wishes) = &self.wishes {
-            wishes.write(bits);
+            wishes.write(bits, known.is_1_40);
         }
         bits.flag(false);
         Ok(std::mem::take(&mut bits.bytes))
     }
 }
 impl Wishes {
-    pub fn read(bits: &mut Reader<'_>) -> Read<Self> {
+    pub fn read(bits: &mut Reader<'_>, is_1_40: bool) -> Read<Self> {
         let mut wishes = Self {
+            is_outside: is_1_40 && bits.flag()?,
             wide: bits.part(8)? * WIDEST,
             first: bits.int(32)?,
             moves: Vec::new(),
@@ -110,7 +113,10 @@ impl Wishes {
         }
         Ok(wishes)
     }
-    pub fn write(&self, bits: &mut Writer) {
+    pub fn write(&self, bits: &mut Writer, is_1_40: bool) {
+        if is_1_40 {
+            bits.flag(self.is_outside);
+        }
         bits.part((self.wide / WIDEST).into(), 8);
         bits.int(self.first, 32);
         let mut before = None;

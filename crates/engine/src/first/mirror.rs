@@ -213,7 +213,7 @@ impl Mirror {
             call.go(wish);
             wish
         });
-        call.speak(now, wide);
+        call.speak(now, wide, vm.host.local.is_outside);
         if let Some(wish) = wish {
             self.go(vm, wish);
         }

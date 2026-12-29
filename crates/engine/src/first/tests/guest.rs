@@ -12,7 +12,7 @@ use crate::{
     first::{
         client,
         collision::{dot, minus},
-        net::{log_packets, port::loss, search::State},
+        net::{letter::older, log_packets, port::loss, search::State},
         program::Program,
         screen,
         world::World,
@@ -58,9 +58,12 @@ fn off(way: &[Vector], place: Vector) -> f32 {
 }
 /// Another player joins, plays a while and leaves, with the keys and the pages
 /// of the original.
-fn plays(one_of: u32) {
+fn plays(one_of: u32, is_older: bool) {
     loss::ONE_OF.set(one_of);
+    older::IS_ON.set(is_older);
     let mut pair = joined();
+    let host = pair.server.host.net.host.as_ref().unwrap();
+    assert_eq!(host.is_1_40(pair.guests()[0]), !is_older);
     // Walk, and be where the server thinks.
     let place = |pair: &Pair| {
         let here = pair.server.host.place(pair.body()).position;
@@ -215,12 +218,17 @@ fn plays(one_of: u32) {
 #[test]
 #[ignore = "requires the first game"]
 fn a_player_from_elsewhere_plays() {
-    plays(0);
+    plays(0, false);
 }
 #[test]
 #[ignore = "requires the first game"]
 fn a_player_from_elsewhere_plays_on_a_bad_line() {
-    plays(6);
+    plays(6, false);
+}
+#[test]
+#[ignore = "requires the first game"]
+fn a_player_with_an_older_program_plays() {
+    plays(6, true);
 }
 /// What a team on the server has of a data block.
 fn find(world: &World, data: &str, team: i32) -> u32 {

@@ -101,7 +101,7 @@ impl Call {
                 self.port.send(self.to, &answer);
             }
             said.extend(arrival.news.and_then(|news| match news {
-                News::Welcome(data) => letter::read_welcome(&data).map(Said::Welcome),
+                News::Welcome(data) => Some(self.enter(&data)),
                 News::Refused(why) => Some(Said::Refused(letter::read_reason(&why))),
                 News::Left(why) => Some(Said::Dropped(letter::read_reason(&why))),
                 News::Joined => None,
@@ -121,6 +121,17 @@ impl Call {
             Err(Silence) => {}
         }
         said
+    }
+    /// The server lets us in, and says how it speaks.
+    fn enter(&mut self, welcome: &[u8]) -> Said {
+        match letter::read_welcome(welcome) {
+            Ok((client, is_1_40)) => {
+                self.known.is_1_40 = is_1_40;
+                self.link.known.is_1_40 = is_1_40;
+                Said::Welcome(client)
+            }
+            Err(e) => Said::Dropped(e),
+        }
     }
     /// Run a function of the server.
     pub fn ask(&mut self, name: &str, args: &[Rc<str>]) {
@@ -145,8 +156,9 @@ impl Call {
         let done = count.saturating_sub(first) as usize;
         self.wishes.drain(..done.min(self.wishes.len()));
     }
-    /// Send what there is to say. `wide` is how much the player sees.
-    pub fn speak(&mut self, now: u32, wide: f32) {
+    /// Send what there is to say. `wide` is how much the player sees, and
+    /// `is_outside` whether they look from behind.
+    pub fn speak(&mut self, now: u32, wide: f32, is_outside: bool) {
         if !self.line.is_open() || self.line.is_full() || !self.pace.is_due(now) {
             return;
         }
@@ -158,10 +170,11 @@ impl Call {
         bits.flag(true);
         let wishes = Wishes {
             wide,
+            is_outside,
             first: self.count - self.wishes.len() as u32,
             moves: self.wishes.clone(),
         };
-        wishes.write(bits);
+        wishes.write(bits, self.known.is_1_40);
         // Only a server has objects.
         bits.flag(false);
         if let Some((packet, bytes)) = self.line.send(&bits.bytes, now) {

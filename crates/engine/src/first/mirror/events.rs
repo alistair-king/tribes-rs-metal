@@ -13,8 +13,6 @@ use crate::{
 /// Types of data blocks, and the last one.
 const TYPES: f32 = 31.;
 const LAST_TYPE: i64 = 30;
-/// The number of a type that has no blocks.
-const NONE: i64 = 255;
 /// The answer to an order. A new one has 1.
 const ACCEPTED: i64 = 2;
 
@@ -164,7 +162,7 @@ impl Mirror {
             let args = [name.into(), part.to_string().into()];
             vm.call("dataGotBlock", &args);
         }
-        if kind == LAST_TYPE && (index == NONE || index + 1 == count) {
+        if kind == LAST_TYPE && (!record.has("data") || index + 1 == count) {
             vm.call("dataFinished", &[]);
         }
     }

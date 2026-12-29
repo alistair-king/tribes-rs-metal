@@ -8,14 +8,13 @@ use crate::{
         world::{World, MANAGER},
     },
     matrix::Vector,
-    network::wire::{self, Record, Value, FIRST},
+    network::wire::{self, Record, Value, FIRST, NO_DATA},
     vm::Vm,
 };
 use std::{collections::BTreeMap, rc::Rc};
 
-/// Types of data blocks, and what stands for the number of none.
+/// Types of data blocks.
 const TYPES: u32 = 31;
-const NO_DATA: u32 = 255;
 /// The original has one object that knows all ways of lifts and doors.
 const PATHS: u32 = 42;
 /// Answers to an order.

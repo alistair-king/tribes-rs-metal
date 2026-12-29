@@ -1,10 +1,11 @@
-# Bit layouts of the first Tribes, version 1.11. See docs/network-evidence.md.
+# Bit layouts of the first Tribes, versions 1.11 to 1.40. See docs/network-evidence.md.
 #
 # The marks are those of network/wire.txt. These are new:
 #
 # 514:Turret       a class with its number. Events count from 1024
 # name!=V{ A }     A if the value isn't V
 # xN               direction: two parts of N bits and the sign of the third
+# j8               like i8, but 32 bits if both sides speak version 1.40
 # v                direction in one byte    r  the same after a length, 0 has none
 #
 # Names of datablock fields are those of the scripts. A number for a sound or an
@@ -268,7 +269,7 @@ PlayerCommandEvent
 PlayerSelectCmdrEvent
   client:i7 commander?:i7
 DataBlockEvent
-  type:i6 count:i8 index:i8 @data
+  type:i6 count:j8 index:j8 @data
 TeamObjectiveEvent
   line:w text:S
 LocSoundEvent

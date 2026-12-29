@@ -6,7 +6,7 @@ mod first;
 mod write;
 
 pub use build::{build, Ask, Built, Unit};
-pub use first::{data_class, MARKS};
+pub use first::{data_class, MARKS, NO_DATA};
 #[cfg(test)]
 pub use write::lies;
 pub use write::{class_number, known_class, write};
@@ -124,6 +124,8 @@ pub struct Known {
     pub wheels: Option<Wheels>,
     /// In the first Tribes, how many datablocks there are of each kind.
     pub counts: HashMap<u32, u32>,
+    /// Both sides speak version 1.40 of it.
+    pub is_1_40: bool,
     /// And how many lights each building has.
     pub lights: HashMap<u32, u32>,
     /// The object that is being read.
@@ -473,6 +475,7 @@ impl Reading<'_, '_> {
             'b' => bits.int(1)?.into(),
             'y' => bits.int(8)?.into(),
             'i' => bits.int(width)?.into(),
+            'j' => bits.int(self.known.count_bits(width))?.into(),
             'D' | 'H' => bits.int(11)?.into(),
             'G' => bits.int(10)?.into(),
             's' => bits.signed(width)?.into(),

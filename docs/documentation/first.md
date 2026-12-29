@@ -120,7 +120,7 @@ What is missing: the page of the commander doesn't show enemies that only the se
 A server of the first game waits for others when its scripts make a `FearCSDelegate`. For now it only hears programs on the same computer (`Net::address`), and in tests none at all unless they say so. Both ends only ever talk to addresses in the local network (`network::is_near`).
 
 - **`first/net/line.rs`**: `Line` is one connection, without a socket. It numbers packets, says which ones arrived, repeats what must arrive, and notices silence. `ask`, `asked`, `welcome` and `refuse` are for joining, `leave` for the end. `receive` returns `Arrival`: news, the fate of our packets, and what to answer.
-- **`first/net/letter.rs`**: `Letter` is what a player says about themselves to join. `mistake` tells whether the versions fit. `RELEASE` is the version that we say we are.
+- **`first/net/letter.rs`**: `Letter` is what a player says about themselves to join. `mistake` tells whether the versions fit. `RELEASE` is the version that we say we are, `OLDEST` the one that our servers ask for. `write_welcome` and `read_welcome` settle whether both sides use the wider messages of 1.40. The answer is in `Known::is_1_40`, and `wire.txt` marks a number that depends on it with `j`.
 - **`first/net/packet.rs`**: what is inside. `Body` is a packet of a server, `Request` one of a player. Both can be read and written.
 - **`first/net/link.rs`**: events. `Order` puts those that arrive into the right order. `Post` keeps those that leave until they arrived, and `fill` writes as many as fit into a packet.
 - **`first/net/port.rs`**: `Port` is the socket.

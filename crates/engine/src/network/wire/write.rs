@@ -261,6 +261,10 @@ impl Writing<'_> {
         let (bits, width) = (&mut *self.bits, field.width);
         let texts = self.known.text_bits();
         let origin = self.known.origin;
+        let width = match field.kind {
+            'j' => self.known.count_bits(width),
+            _ => width,
+        };
         #[cfg(test)]
         if lies::tell(field.kind, width, bits) {
             return Ok(());
@@ -303,6 +307,7 @@ impl Writing<'_> {
                     'b' => bits.flag(n != 0.),
                     'y' => bits.int(n as u32, 8),
                     'i' => bits.int(whole(n) as u32, width),
+                    'j' => bits.int(whole(n) as u32, width),
                     'D' | 'H' => bits.int(n as u32, 11),
                     'G' => bits.int(n as u32, 10),
                     's' => bits.signed(whole(n) as i32, width),
@@ -486,6 +491,7 @@ pub mod lies {
                 let all = u32::MAX >> (32 - width);
                 bits.int([what & all, all, 0][which % 3], width);
             }
+            'j' => bits.int([what, u32::MAX, 0][which % 3], width),
             'y' => bits.int(what & 255, 8),
             _ => return false,
         }

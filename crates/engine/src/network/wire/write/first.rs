@@ -1,6 +1,6 @@
 //! What the layouts of the first Tribes need beyond the bits, for writing.
 use super::*;
-use crate::network::wire::first::{data_class, NO_DATA};
+use crate::network::wire::first::data_class;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// The other side of `wire::first::way`.
@@ -69,7 +69,7 @@ impl Writing<'_> {
                 let last = |name| self.last(name);
                 let (kind, count, index) = (last("type")?, last("count")?, last("index")?);
                 self.known.counts.insert(kind, count);
-                if index == NO_DATA {
+                if self.known.is_no_data(index) {
                     return Ok(());
                 }
                 let data = self.inner("data")?.clone();
