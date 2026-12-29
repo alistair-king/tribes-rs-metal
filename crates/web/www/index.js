@@ -55,6 +55,7 @@ const answers = {
     const { background, title } = pictures || {};
     // The game stretches it in the same way.
     document.body.style.background = background ? `url(${URL.createObjectURL(background)}) 0 0 / 100% 100% fixed` : "";
+    document.documentElement.toggleAttribute("data-dressed", Boolean(background));
     if (title) part("title").src = URL.createObjectURL(title);
     part("title").hidden = !title;
     part("plain").hidden = Boolean(title);
@@ -99,6 +100,7 @@ function turnTo(name) {
   }
   const { title, drop, need, room, link, bring, folder } = GAMES[game];
   document.title = title;
+  document.documentElement.dataset.game = game;
   part("plain").textContent = part("title").alt = title.toUpperCase();
   for (const button of part("games").children) button.ariaPressed = `${button.value === game}`;
   const file = Object.assign(document.createElement("code"), { textContent: drop[1] });

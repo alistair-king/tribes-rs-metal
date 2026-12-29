@@ -23,7 +23,7 @@ user_pref("media.autoplay.default", 0);
 user_pref("media.autoplay.blocking_policy", 0);
 `;
 const GRAPHICS = { yes: settings(true, true), "no card": settings(true, false), "no WebGPU": settings(false, false) };
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
+const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".wasm": "application/wasm" };
 
 // A test that is stopped takes its browser along.
 let running;

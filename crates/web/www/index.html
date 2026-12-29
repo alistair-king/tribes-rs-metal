@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width">
 <title>Tribes</title>
 <style>
-  /* Looks like the windows of the game, whose own pictures and fonts can't be
+  /* Looks like the windows of Tribes 2, whose own pictures and fonts can't be
      here. Once the player's copy is unpacked, two of them come from there. */
   :root { color-scheme: dark; --text: #a9f0ee; --glow: #b4e6ea; --teal: #037676; --field: #0b1a1b; --narrow: "Univers Condensed", "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", sans-serif; }
   * { box-sizing: border-box; }
@@ -90,9 +90,12 @@
   #speed { position: fixed; top: 0; right: 0; margin: 0; padding: .2rem .6rem; font: .8rem ui-monospace, monospace; letter-spacing: 0; background: #121e1fcc; pointer-events: none; }
   #invitation { position: fixed; inset: 0; display: grid; place-content: center; margin: 0; font: 1.75rem var(--narrow); text-transform: uppercase; text-shadow: 0 0 9px #000; background: #03090a99; cursor: pointer; }
   [hidden] { display: none !important; }
+  /* Until index.js knows which game to show. */
+  html:not([data-game]) main { visibility: hidden; }
 </style>
+<link rel="stylesheet" href="first.css">
 <main>
-  <nav id="games" aria-label="Game"><button value="second">Tribes 2</button><button value="first">Starsiege: Tribes</button></nav>
+  <nav id="games" aria-label="Game"><button value="first">Starsiege: Tribes</button><button value="second">Tribes 2</button></nav>
   <h1><span id="plain">TRIBES 2</span><img id="title" alt="TRIBES 2" hidden></h1>
   <div id="window">
     <p id="state" role="status">Looking for the game…</p>

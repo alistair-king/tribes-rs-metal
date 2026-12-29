@@ -42,7 +42,7 @@ The last three are also on the start page, below **Play**, and the browser remem
 | **Draw every pixel** | Sharper on a large screen, but slower. Otherwise the page draws at most 3072×1800 pixels, and the browser stretches them |
 | **Show the speed** | Shows once a second how fast frames come |
 
-`index.html` draws the start page like a window of the game, only with CSS. It brings none of the game's pictures and fonts, because we may not pass them on. Once the game is unpacked, `welcome` reads two of them from the player's copy: the background that `console_start.cs` is about to choose, and the title in the font of the game's windows. The page gets plain pixels, because the background files have a wrong gamma, which the game ignores and a browser would not. If that fails, the page stays plain.
+`index.html` draws the start page like a window of Tribes 2, only with CSS, and `first.css` turns it into a menu of [Starsiege: Tribes](#starsiege-tribes). It brings none of the game's pictures and fonts, because we may not pass them on. Once the game is unpacked, `welcome` reads two of them from the player's copy: the background that `console_start.cs` is about to choose, and the title in the font of the game's windows. The page gets plain pixels, because the background files have a wrong gamma, which the game ignores and a browser would not. If that fails, the page stays plain.
 
 Only a page may lock the mouse and open an audio device, so the work is split:
 
@@ -93,7 +93,9 @@ The first two run without a browser, so `cargo test -p tribes-web` tests them.
 
 `games.js` holds what the page says for each game. Turning to the other one starts a new worker with the name `first` or `second`, and everything else follows from that name: `is_first` in Rust, and the folder in the storage. Tribes 2 was here first and stays at the top, and the other game has all its files in `first/`. Dropping a `.zip` as the installer or a `.exe` chooses the game, too.
 
-`Player` runs either the `Play` of Tribes 2 or the `Program` of the first game. **HUD size** on the page is what the menu **HUD Size** is on a Mac.
+`Player` runs either the `Play` of Tribes 2 or the `Program` of the first game. `index.js` writes the name of the game to `data-game` of the page, and everything in `first.css` depends on that. Once the game is unpacked, the page shows the picture behind its main menu, and moves below the name in it.
+
+**HUD size** on the page is what the menu **HUD Size** is on a Mac.
 
 What the page takes for this game, sorted by `first.rs`:
 

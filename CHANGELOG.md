@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.35 — 2026-12-30
+
+### Changed
+
+- In the browser, the start page of Starsiege: Tribes looks like the menus of that game, and its tab comes first.
+
 ## 0.3.34 — 2026-12-30
 
 ### Added
