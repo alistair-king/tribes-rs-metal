@@ -1026,3 +1026,20 @@ fn objectives_can_be_read() {
     assert!(failed.is_empty(), "{failed:#?}");
     let _ = std::fs::remove_dir_all(user);
 }
+/// The scripts of the game say which part of the data arrived.
+#[test]
+#[ignore = "requires the first game"]
+fn the_bar_grows_while_a_mission_arrives() {
+    let (mut program, user) = menu();
+    load(&mut program, "Loading");
+    for (done, position) in [(0., 0.), (0.5, 37.), (1., 75.)] {
+        let call = format!("dataGotBlock(\"PlayerData 1\", {done});");
+        program.vm.eval_text(&call);
+        let bar = named(&program, "ProgressSlider");
+        assert_eq!(program.vm.host.screens.at(bar).position, position);
+        shoot(&mut program, &format!("loading-{position}"));
+        let text = named(&program, "ProgressText");
+        assert!(program.vm.host.screens.at(text).rect.size[1] > 0);
+    }
+    let _ = std::fs::remove_dir_all(user);
+}

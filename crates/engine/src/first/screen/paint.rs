@@ -286,7 +286,9 @@ impl Painter<'_> {
         self.clip = around.both(area);
         // Gauges find their own places.
         let is_gauge = control.fields.contains_key("downPart") || control.class == "CenterPrint";
-        if self.clip.size.contains(&0) && !is_gauge && control.class != super::SAY {
+        // A text gets its height when it is first drawn.
+        let grows = control.is_formatted() && area.size[1] == 0;
+        if self.clip.size.contains(&0) && !is_gauge && !grows && control.class != super::SAY {
             self.clip = around;
             return;
         }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.28 — 2026-12-29
+
+### Fixed
+
+- The first Tribes: the bar on the loading page grows while the data of a server arrives. It always looked empty, because we took "0.45 of it" as 0.45 percent. The text below it, such as "Pingback satellite uplink check...", was missing, too.
+
 ## 0.3.27 — 2026-12-29
 
 ### Added

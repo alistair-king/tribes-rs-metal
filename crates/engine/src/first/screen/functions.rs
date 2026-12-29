@@ -124,7 +124,12 @@ pub(super) fn set_value(vm: &mut Vm<World>, id: u32, value: &str) {
         if control.stays() {
             control.is_on = value.eq_ignore_ascii_case("TRUE");
         }
-    } else if control.fields.contains_key("position") || control.fields.contains_key("end") {
+    } else if control.fields.contains_key("end") {
+        // Scripts say which part is done.
+        let [start, end] = ["start", "end"].map(|field| control.number(field) as i32 as f32);
+        let part = (to_float(value) as f32).clamp(0., 1.);
+        control.position = start + ((end - start) * part).trunc();
+    } else if control.fields.contains_key("position") {
         control.position = to_float(value) as f32;
     } else if control.is_text_list() {
         if let Some(line) = control.list.find(value) {
