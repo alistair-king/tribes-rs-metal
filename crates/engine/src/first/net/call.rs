@@ -53,13 +53,16 @@ fn key() -> u32 {
     RandomState::new().hash_one(0) as u32
 }
 impl Call {
+    /// Whoever calls this has to make sure that `to` may be reached.
     pub fn begin(vm: &Vm<World>, to: SocketAddr) -> io::Result<Self> {
         let own = if to.ip().is_loopback() {
             Ipv4Addr::LOCALHOST
         } else {
             Ipv4Addr::UNSPECIFIED
         };
-        let port = Port::open(own, 0)?;
+        let mut port = Port::open(own, 0)?;
+        port.log = vm.host.net.log.clone();
+        port.trust(to);
         let text = |name: &str| vm.global(name).to_string();
         let person = ["Name", "Gender", "Voice", "SkinBase"];
         let person = person.map(|name| text(&format!("PCFG::{name}")));

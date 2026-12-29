@@ -584,6 +584,8 @@ fn a_fight_arrives(one_of: u32) {
     pair.join();
     // The match only begins after a while.
     pair.wait(30.);
+    let begins = pair.wait_until(30., |pair| pages(&pair.player) == ["playgui"]);
+    assert!(begins, "{:?}", pages(&pair.player));
     let server = &mut pair.server;
     let other = client::join(server, client::Person::default());
     pair.wait(1.);
@@ -596,13 +598,16 @@ fn a_fight_arrives(one_of: u32) {
             client::watcher_fires(&mut pair.server, id, is_down);
         }
     }
-    let is_there = pair.wait_until(30., |pair| {
-        let owned = |id| pair.server.host.server.client_by_id(id).unwrap().owned;
-        let own = owned(client::FIRST);
-        let mut known = pair.known().into_iter();
-        own.is_some() && known.any(|[id, _]| Some(id) == own)
+    let owned = |pair: &Pair| {
+        let server = &pair.server.host.server;
+        [client::FIRST, other].map(|id| server.client_by_id(id).unwrap().owned)
+    };
+    let are_there = pair.wait_until(30., |pair| {
+        let known: Vec<_> = pair.known().into_iter().map(|[id, _]| id).collect();
+        let is_known = |id: Option<u32>| id.is_some_and(|id| known.contains(&id));
+        owned(pair).into_iter().all(is_known)
     });
-    assert!(is_there);
+    assert!(are_there, "{:?} {:?}", owned(&pair), pair.known());
     let [own, shooter] = [client::FIRST, other].map(|id| body(&pair, id));
     let [x, y, z] = pair.server.host.place(own).position;
     let base = pair.server.host.base_mut(shooter).unwrap();
@@ -689,16 +694,24 @@ fn a_fight_arrives(one_of: u32) {
         // Some hit the ground before anyone sees them fly.
         assert!(has_shot[1] || !seen.is_empty(), "{weapon} {has_shot:?}");
         println!("{weapon}: {} explosions, {} there", all.len(), seen.len());
-        assert_eq!(all.len(), seen.len(), "{weapon}: {all:?} {seen:?}");
-        for at in &all {
+        // The server doesn't tell of explosions that are over for 2 seconds. So
+        // one can be missing if its packets get lost again and again.
+        let most_missing = usize::from(one_of != 0);
+        assert!(seen.len() <= all.len(), "{weapon}: {all:?} {seen:?}");
+        let mut missing = all.clone();
+        missing.retain(|at| {
             let far = |other: &Vector| {
                 let way: Vector = std::array::from_fn(|i| other[i] - at[i]);
                 way.iter().map(|n| n * n).sum::<f32>().sqrt()
             };
             let mut others = seen.iter();
-            let is_there = others.any(|other| far(other) < 1.);
-            assert!(is_there, "{weapon} at {at:?}: {seen:?}");
-        }
+            !others.any(|other| far(other) < 1.)
+        });
+        let count = missing.len().max(all.len() - seen.len());
+        assert!(
+            count <= most_missing,
+            "{weapon} at {missing:?}: {all:?} {seen:?}"
+        );
     }
     pair.wait(1.);
     pair.compare();

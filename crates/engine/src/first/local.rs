@@ -23,11 +23,17 @@ use crate::{
 };
 use std::{
     f32::consts::{PI, TAU},
+    net::SocketAddr,
     rc::Rc,
 };
 
 /// The start of the address of a server in the same program.
 pub(super) const HERE: &str = "LOOPBACK";
+/// Servers on the internet whose owners agreed that we join them.
+const AGREED: &[&str] = &[
+    // "x64 Base", on 29 December 2026.
+    "IP:16.58.93.213:28001",
+];
 /// Metres behind the player to look from outside.
 const BEHIND: f32 = 5.;
 /// The pages of a match, by the numbers of the scripts.
@@ -236,12 +242,15 @@ pub(super) const TABLE: &[(&str, usize, usize, Native<World>)] = &[
         "True".into()
     }),
 ];
+pub(super) fn may_join(address: &SocketAddr) -> bool {
+    is_near(address) || (AGREED.iter()).any(|agreed| net::parse(agreed) == Some(*address))
+}
 /// Ask another server to let this player in.
 fn call(vm: &mut Vm<World>, address: &str) {
     disconnect(vm);
     let call = match net::parse(address) {
-        Some(to) if is_near(&to) => Call::begin(vm, to).map_err(|e| e.to_string()),
-        Some(_) => Err("Only servers in the local network can be joined.".into()),
+        Some(to) if may_join(&to) => Call::begin(vm, to).map_err(|e| e.to_string()),
+        Some(_) => Err("The owner of this server hasn't agreed yet.".into()),
         None => Err(format!("{address} is not an address.")),
     };
     match call {

@@ -3,8 +3,11 @@ use super::line::LONGEST;
 use crate::network::is_near;
 use std::{
     collections::HashSet,
-    io,
+    fs::File,
+    io::{self, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    rc::Rc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 /// Packets to look at in one tick.
@@ -15,6 +18,8 @@ pub struct Port {
     /// Addresses on the internet that this port may talk to. Everything else has
     /// to be in the local network.
     trusted: HashSet<SocketAddr>,
+    /// All packets, for a closer look.
+    pub log: Option<Rc<File>>,
 }
 
 impl Port {
@@ -24,6 +29,7 @@ impl Port {
         Ok(Self {
             socket,
             trusted: HashSet::new(),
+            log: None,
         })
     }
     pub fn trust(&mut self, address: SocketAddr) {
@@ -53,6 +59,7 @@ impl Port {
         for _ in 0..MOST_AT_ONCE {
             match self.socket.recv_from(&mut buffer) {
                 Ok((size, from)) if self.is_fine(&from) => {
+                    self.note("from", &from, &buffer[..size]);
                     packets.push((from, buffer[..size].to_vec()));
                 }
                 Ok(_) => {}
@@ -71,7 +78,18 @@ impl Port {
         }
         if self.is_fine(&to) {
             let _ = self.socket.send_to(bytes, to);
+            self.note("to", &to, bytes);
         }
+    }
+    /// A full disk is no reason to stop the game.
+    fn note(&self, way: &str, other: &SocketAddr, bytes: &[u8]) {
+        let Some(mut log) = self.log.as_deref() else {
+            return;
+        };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.unwrap_or_default().as_millis();
+        let bytes: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let _ = log.write_all(format!("{now} {way} {other} {bytes}\n").as_bytes());
     }
 }
 /// The address of a server as scripts write it, such as `IP:127.0.0.1:28001`.

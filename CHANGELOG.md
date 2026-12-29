@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.22 — 2026-12-29
+
+### Added
+
+- The first Tribes: the internet server "x64 Base" can be joined, because its owner agreed. All others stay blocked. This is only tested between our own programs, not on the real server yet.
+- `tribes first -log FILE` writes all packets from and to a joined server to a new file.
+
 ## 0.3.21 — 2026-12-29
 
 ### Added

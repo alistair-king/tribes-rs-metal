@@ -31,6 +31,7 @@ Usage: tribes [game] [options]     play in a window
        tribes first MISSION        walk through one of them
        tribes first -dedicated MISSION
                                    run a server for others in the local network
+                                   `tribes first` also takes -log FILE
 
 Options of the original game, among others:
   -mission NAME TYPE   skip the menu, such as -mission Katabatic CTF
@@ -93,14 +94,7 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
     let user = Path::new("user");
     prepare_player(&game, user)?;
     let mut options = options.to_vec();
-    let mut log = None;
-    if let Some(i) = options.iter().position(|option| option == "-log") {
-        // The original doesn't know this option.
-        log = options.drain(i..options.len().min(i + 2)).nth(1);
-        if log.is_none() {
-            return Err(io::Error::other(HELP));
-        }
-    }
+    let log = take_log(&mut options)?;
     let mut vm = boot::boot(&Mac, &game, user, &boot::complete(&options))?;
     for (_, line) in &vm.console {
         eprintln!("{line}");
@@ -127,6 +121,14 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
         None => Ok(()),
     }
 }
+/// The file after `-log`, an option that the originals don't know.
+fn take_log(options: &mut Vec<String>) -> io::Result<Option<String>> {
+    let Some(i) = options.iter().position(|option| option == "-log") else {
+        return Ok(None);
+    };
+    let file = options.drain(i..options.len().min(i + 2)).nth(1);
+    file.map(Some).ok_or_else(|| io::Error::other(HELP))
+}
 fn first_game() -> io::Result<PathBuf> {
     unpack::game_data(Path::new(first::ARCHIVE), Path::new("cache"))
 }
@@ -138,10 +140,16 @@ fn list_first_missions() -> io::Result<()> {
 }
 /// Start the first game as its own program does.
 fn play_first(options: &[String]) -> io::Result<()> {
+    let mut options = options.to_vec();
+    let log = take_log(&mut options)?;
     let options: Vec<_> = options.iter().map(String::as_str).collect();
     let mut program = Program::start(&first_game()?, Path::new(FIRST_USER), &options)?;
     for line in program.warnings() {
         eprintln!("{line}");
+    }
+    if let Some(file) = log {
+        let result = first::net::log_packets(&mut program.vm, Path::new(&file));
+        result.map_err(|e| io::Error::other(format!("{file}: {e}")))?;
     }
     program.vm.echo = true;
     program.vm.platform = &Mac;

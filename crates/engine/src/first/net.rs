@@ -9,7 +9,10 @@ use crate::{
 use packet::Rates;
 use std::{
     collections::{BTreeMap, HashMap},
+    fs::File,
+    io,
     net::Ipv4Addr,
+    path::Path,
     rc::Rc,
 };
 
@@ -47,6 +50,8 @@ pub(super) struct Net {
     /// This player wants to join another server.
     pub call: Option<Box<call::Call>>,
     pub search: search::Search,
+    /// Gets all packets from and to the server that this player joins.
+    pub log: Option<Rc<File>>,
 }
 /// How long others can still hear of something that is gone, in seconds. Word
 /// of it may get lost more than once.
@@ -92,10 +97,16 @@ impl Default for Net {
             heard: Vec::new(),
             call: None,
             search: search::Search::default(),
+            log: None,
         }
     }
 }
 
+/// Write all packets from and to a joined server to a new file.
+pub fn log_packets(vm: &mut Vm<World>, file: &Path) -> io::Result<()> {
+    vm.host.net.log = Some(Rc::new(File::create_new(file)?));
+    Ok(())
+}
 /// Where others can reach this program: where `$Host::BindAddress` says, or
 /// everywhere. Tests keep to themselves if they don't say anything else.
 pub(super) fn own_address(vm: &Vm<World>) -> Option<Ipv4Addr> {
