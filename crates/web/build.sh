@@ -4,6 +4,8 @@
 #   cargo install wasm-bindgen-cli --version 0.2.131 --locked --root target/tools
 set -e
 cd "$(dirname "$0")/../.."
+# The names of folders on this computer are nobody's business.
+export RUSTFLAGS="--remap-path-prefix=$PWD=tribes2-rs --remap-path-prefix=$HOME=home"
 cargo build --locked --profile web -p tribes-web --lib --target wasm32-unknown-unknown
 rm -rf target/web
 mkdir -p target/web/new
@@ -14,6 +16,7 @@ PATH="$PWD/target/tools/bin:$PATH" wasm-bindgen --target web --out-dir target/we
 # another address.
 version=$(cat target/web/new/* | shasum | cut -c1-12)
 mv target/web/new "target/web/$version"
+tools/licences.sh tribes-web wasm32-unknown-unknown >target/web/licences.txt
 for page in crates/web/www/*.html; do
     sed "s|src=\"|src=\"$version/|" "$page" >"target/web/$(basename "$page")"
 done

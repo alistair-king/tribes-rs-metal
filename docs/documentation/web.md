@@ -125,6 +125,8 @@ node crates/web/tests/import.mjs original/tribes2gsi.exe cache/GameData-56472141
 node crates/web/tests/speed.mjs original/tribes2gsi.exe cache/GameData-564721416 1920x1200 2400 Sanctuary 16
 ```
 
+`tools/publish-web.sh` builds the page from what is committed, leaves out what only tests need, and puts it on the branch `gh-pages`, which GitHub Pages serves. The branch keeps no earlier pages. Pages lets browsers keep files for ten minutes, and there is no setting for it.
+
 `build.sh` puts the page into `target/web`, and all but the HTML files into a folder there that is named after their contents. When a page is loaded again, browsers ask only for the page itself and may take the rest from their memory, so a new build needs new addresses. `probe.mjs` serves it to Firefox without a window, and gives it the files of the game from this computer. Both play the match of `probe.rs` with the same keys, and the test compares what every player does in each of 1,200 ticks. Set `FIREFOX` if it isn't in `/Applications`. The last number is how many bots play.
 
 Without bots, no number may differ by more than 0.001. With bots, small differences grow, because bots answer each other. The test then only says when the two went apart.

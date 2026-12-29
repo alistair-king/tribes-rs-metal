@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.33 — 2026-12-29
+
+### Added
+
+- Tribes 2 can be played in the browser without building anything, at [alistair-king.github.io/tribes2-rs](https://alistair-king.github.io/tribes2-rs/). `tools/publish-web.sh` publishes the page.
+- The page links to its source code and to the licences of its libraries.
+
 ## 0.3.32 — 2026-12-29
 
 ### Added

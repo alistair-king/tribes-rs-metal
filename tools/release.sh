@@ -20,18 +20,7 @@ if grep -aq "$HOME" "$app/Contents/MacOS/tribes"; then
     echo "The program contains names of folders on this computer." >&2
     exit 1
 fi
-cp LICENSE THIRD-PARTY.md "$app/Contents/Resources/"
-# The licences of the libraries want to go along with the program.
-cargo tree --locked -p tribes -e normal --target aarch64-apple-darwin --prefix none -f '{p}|{l}' |
-    sed 's/ (\*)$//' | sort -u | grep -v '(/' | while IFS='|' read -r name licence; do
-    folder=$(echo "$name" | sed 's/ (proc-macro)//; s/ v/-/')
-    printf '\n==== %s: %s\n\n' "$name" "$licence"
-    found=0
-    for text in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"$folder"/LICEN[CS]E*; do
-        [ -f "$text" ] && cat "$text" && found=1
-    done
-    [ $found = 1 ] || echo "No licence text for $name" >&2
-done >"$app/Contents/Resources/LIBRARIES.txt"
+tools/licences.sh tribes aarch64-apple-darwin >"$app/Contents/Resources/LICENCES.txt"
 cat >"$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

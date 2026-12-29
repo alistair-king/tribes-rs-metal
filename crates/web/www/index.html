@@ -30,8 +30,9 @@
   #window > p { margin: 0; }
   #note { font-size: .875rem; color: #7dbebc; text-wrap: balance; }
   #note span { display: block; margin-top: .75rem; text-wrap: balance; }
-  #note a { color: var(--text); }
-  #note a:hover, #note a:focus-visible { color: #fff; }
+  footer { position: relative; margin-top: .75rem; font-size: .75rem; text-align: center; color: #7dbebc; }
+  #note a, footer a { color: var(--text); }
+  :is(#note, footer) a:is(:hover, :focus-visible) { color: #fff; }
   code { font: inherit; color: #fff; }
 
   button, .button {
@@ -124,6 +125,7 @@
       <button id="forget" hidden>Remove the game from this browser</button>
     </div>
   </div>
+  <footer>An unofficial fan project, not connected to the makers or owners of the game. <a href="https://github.com/alistair-king/tribes2-rs">Source code</a>, <a href="licences.txt">licences</a></footer>
 </main>
 <p id="invitation" hidden>Click to go on playing</p>
 <p id="speed" hidden></p>

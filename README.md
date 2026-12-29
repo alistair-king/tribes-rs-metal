@@ -184,9 +184,11 @@ The game saves the key with your settings. If you remove the script, choose a ke
 
 ## In a browser
 
+**[Play Tribes 2 in the browser](https://alistair-king.github.io/tribes2-rs/)**, with your own `tribes2gsi.exe`. Drop it on the page. It unpacks the game into the storage of your browser, which takes about 610 MB, and the game never leaves your computer. After that, **Play** is enough. The page can remove everything again.
+
 The page runs the same engine and the same scripts. You need a browser with WebGPU. We tested Firefox, Chrome and Safari on a Mac with Apple Silicon, and nothing on other systems yet.
 
-To build it, you need Rust and two more tools once:
+To build it yourself, you need Rust and two more tools once:
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -200,7 +202,7 @@ crates/web/build.sh
 python3 -m http.server 8000 --bind 127.0.0.1 -d target/web
 ```
 
-Open `http://localhost:8000` and drop `tribes2gsi.exe` on the page. It unpacks the game into the storage of your browser, which takes about 610 MB, and nothing leaves your computer. After that, **Play** is enough. The page can remove everything again.
+Then open `http://localhost:8000`.
 
 The start page also takes recordings, map packs, mods and saved settings, and has options for full screen and sharpness. [web.md](docs/documentation/web.md) explains them all.
 
@@ -236,7 +238,7 @@ In Starsiege: Tribes, the sizes are under **OPTIONS > Video**, and **APPLY** set
 | `crates/gpu/` | Graphics for browsers, with WebGPU |
 | `crates/frame/` | What the engine and the others tell each other: pictures, sounds and keys, only as data |
 | `src/` | The program for the Mac, and what is different in the app (`app.rs`) |
-| `tools/release.sh` | Packs the app for a release |
+| `tools/` | Pack the app for a release, and publish the page for browsers |
 | `tests/mods/` | Small mods that define what "fully scriptable" means |
 | `docs/` | The [modding guide](docs/modding.md), a [page for each module](docs/documentation/README.md), and what we learned from the original program |
 | `plans/` | Plans, finished and unfinished |
