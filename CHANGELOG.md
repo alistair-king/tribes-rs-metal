@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.25 — 2026-12-29
+
+### Added
+
+- The first Tribes: the program now speaks version 1.11, which servers on the internet ask for. The real "x64 Base" refused us because we said that we are 1.0, as the original 1.8 does.
+- The first Tribes: a server of version 1.11 can ask that players have the same models as it has, with `validateShape` and `validateMaterials` in a data block. We calculate the checksum from the player's own files, and leave with the message of the original if it differs. Our own servers can ask for it, too.
+- The first Tribes: if the ZIP file has the official patch to 1.11 (`tribes18to111.exe`), its 26 new missions are unpacked, too. The game unpacks once more into a new folder, `cache/Tribes-1.11-…`. The old folder `cache/Tribes-…` isn't used any more.
+- The first Tribes: ground with blocks of 64 or 128 squares, which the missions of the patch have.
+
+### Changed
+
+- The first Tribes: our servers refuse programs that say they are older than 1.11, as the original does. That includes our own versions before this one.
+
+### Fixed
+
+- The first Tribes: if a mission has no light of its own for a building, the building with the usual light is used, as in the original. Before, it was missing.
+
+This is only tested between our own programs, not on a real server yet.
+
 ## 0.3.24 — 2026-12-29
 
 ### Fixed

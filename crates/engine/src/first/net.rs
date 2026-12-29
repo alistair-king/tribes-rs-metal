@@ -24,6 +24,7 @@ pub mod letter;
 pub mod line;
 pub mod link;
 pub(super) mod masters;
+pub(super) mod models;
 mod news;
 pub mod packet;
 pub(super) mod port;

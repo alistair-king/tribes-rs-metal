@@ -34,6 +34,7 @@ impl Writing<'_> {
             "create" => "object",
             "muzzle" => "position",
             "lights" => "light",
+            "checksum" => code,
             "targets" => "target",
             "datablock" | "explosion" | "data" => code,
             _ => {
@@ -46,7 +47,7 @@ impl Writing<'_> {
         };
         match own == name {
             true => Starts::Yes,
-            false if ["muzzle", "lights"].contains(&code) => Starts::Later,
+            false if ["muzzle", "lights", "checksum"].contains(&code) => Starts::Later,
             false => Starts::No,
         }
     }
@@ -89,6 +90,13 @@ impl Writing<'_> {
                 while self.next() == Some("position") {
                     let word = self.number("position")?;
                     self.bits.int(word, 32);
+                }
+                Ok(())
+            }
+            "checksum" => {
+                if self.next() == Some("checksum") {
+                    let sum = self.number("checksum")?;
+                    self.bits.int(sum, 32);
                 }
                 Ok(())
             }

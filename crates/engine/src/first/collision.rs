@@ -1,7 +1,7 @@
 //! What stops a player on a mission of the first game: the ground, buildings
 //! and shapes. Follows the original program, see `docs/original-executable.md`.
 use super::{
-    ground::{Ground, CORNERS, EDGE},
+    ground::Ground,
     walls::Walls,
     world::{self, World},
 };
@@ -201,26 +201,27 @@ impl Solids {
     /// The height of the ground and where it faces. Nothing over a hole.
     pub fn ground(&self, [x, y]: [f32; 2]) -> Option<(f32, Vector)> {
         let Ground {
+            edge,
             square,
             heights,
             squares,
             ..
         } = &self.ground;
-        let side = EDGE as f32 * square;
+        let side = *edge as f32 * square;
         let place = [x - self.corner[0], y - self.corner[1]];
         if !place.iter().all(|n| (0. ..COPIES * side).contains(n)) {
             return None;
         }
         let place = place.map(|n| n % side);
-        let [column, row] = place.map(|n| ((n / square) as usize).min(EDGE - 1));
-        if squares[row * EDGE + column].is_hole() {
+        let [column, row] = place.map(|n| ((n / square) as usize).min(edge - 1));
+        if squares[row * edge + column].is_hole() {
             return None;
         }
         let [x, y] = [
             place[0] - column as f32 * square,
             place[1] - row as f32 * square,
         ];
-        let height = |dx, dy| heights[(row + dy) * CORNERS + column + dx];
+        let height = |dx, dy| heights[(row + dy) * (edge + 1) + column + dx];
         let [a, b, c, d] = [height(0, 0), height(1, 0), height(1, 1), height(0, 1)];
         // How much it rises to the east and to the north.
         let (start, [east, north]) = if (column + row) % 2 == 0 {
@@ -310,13 +311,12 @@ impl Near<'_> {
 }
 
 fn form(vm: &Vm<World>, file: &str) -> io::Result<Form> {
-    let bytes = vm.files.read(file)?;
     if !file.ends_with(".dts") {
-        let index = interior::first::index(&bytes)?;
+        let index = world::building(&vm.files, file)?;
         let form = vm.files.read(&index.form)?;
         return Ok(Form::Walls(interior::first::walls(&form)?));
     }
-    let model = Model::read(&bytes)?;
+    let model = Model::read(&vm.files.read(file)?)?;
     let nodes = model.pose(&[]).nodes;
     let mut details = model.details.iter();
     let detail = details.find(|detail| detail.name.eq_ignore_ascii_case(DETAIL));

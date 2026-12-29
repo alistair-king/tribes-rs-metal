@@ -1,12 +1,15 @@
 //! What a player says about themselves to join a server, and its answer.
 use crate::network::bits::{Read, Reader, Writer};
-use crate::vm::{from_bytes, to_bytes};
+use crate::vm::{from_bytes, number::to_int, to_bytes};
 
 /// Of the messages.
 pub const VERSION: u32 = 1;
 pub const GAME: &str = "Tribes";
-/// Before the first point, both sides need the same.
-pub const RELEASE: &str = "1.0";
+/// Before the point, both sides need the same. After it, a player can't have
+/// less than the server.
+pub const RELEASE: &str = "1.11";
+const TOO_OLD: &str = "You must upgrade your executable to play on this server (requires version \
+    1.11 or higher).  Check www.tribesplayers.com for the most recent patches.";
 const LONGEST_NAME: usize = 16;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -65,12 +68,15 @@ impl Letter {
     /// Why the two programs can't play with each other.
     pub fn mistake(&self) -> Option<&'static str> {
         let main = |release: &str| release.split('.').next().map(str::to_owned);
+        let minor = |release: &str| to_int(release.split('.').nth(1).unwrap_or(""));
         if self.version != VERSION {
             Some("Wrong packet version.")
         } else if self.game != GAME {
             Some("Wrong game type.")
         } else if main(&self.release) != main(RELEASE) {
             Some("Wrong game version.")
+        } else if minor(&self.release) < minor(RELEASE) {
+            Some(TOO_OLD)
         } else {
             None
         }

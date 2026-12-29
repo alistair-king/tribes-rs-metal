@@ -10,7 +10,7 @@ use super::{
         call::{Call, Said},
         data,
         link::{Link, Packet},
-        packet,
+        models, packet,
     },
     player::TICK,
     recording::{Block, Recording},
@@ -72,6 +72,8 @@ pub(super) struct Mirror {
     mapped: Option<[u32; 8]>,
     /// How many of each item the own player has.
     counts: BTreeMap<u32, i32>,
+    /// Why this player has to leave.
+    mistake: Option<String>,
 }
 
 pub(super) const TABLE: &[(&str, usize, usize, Native<World>)] = &[
@@ -126,6 +128,7 @@ fn begin(vm: &mut Vm<World>, source: Source, own: u32) {
         seen: [0; 8],
         mapped: None,
         counts: BTreeMap::new(),
+        mistake: None,
     }));
     local::watch(vm, own);
 }
@@ -176,7 +179,12 @@ impl Mirror {
             let end = match said {
                 Said::Packet(packet) => {
                     self.take(vm, packet);
-                    continue;
+                    let Some(why) = self.mistake.take() else {
+                        continue;
+                    };
+                    self.leave(&vm.host);
+                    vm.set_global("errorString", why);
+                    "Dropped"
                 }
                 Said::Welcome(_) => continue,
                 Said::Silent => "TimedOut",

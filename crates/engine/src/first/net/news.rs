@@ -121,6 +121,7 @@ impl News {
             post.push(link::remote(&call[0], &call[1..]));
         }
         if !std::mem::replace(&mut self.has_data, true) {
+            super::models::prepare(vm);
             data_blocks(&vm.host, post);
         }
         for (kind, sender, line) in messages {

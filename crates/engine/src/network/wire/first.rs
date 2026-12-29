@@ -3,6 +3,9 @@ use super::*;
 
 /// There are no datablocks of a kind.
 pub const NO_DATA: u32 = 0xff;
+/// In front of the name of a model that players must have as the server has it:
+/// only its shape, or its textures, too.
+pub const MARKS: [char; 2] = ['\u{ff}', '\u{fe}'];
 
 /// A direction, always with the length 1 or, with one in front, longer.
 pub(super) fn way(bits: &mut Reader<'_>, field: &Field) -> Read<[f32; 3]> {
@@ -75,6 +78,15 @@ impl Reading<'_, '_> {
                 for _ in 0..3 {
                     let word = self.bits.int(32)?;
                     self.push("position", Value::Word(word));
+                }
+                Ok(())
+            }
+            // A mark in front of the name before it says that one follows.
+            "checksum" => {
+                let name = self.record.fields.last();
+                if matches!(name, Some((_, Value::Text(name))) if name.starts_with(MARKS)) {
+                    let sum = self.bits.int(32)?;
+                    self.push("checksum", Value::Word(sum));
                 }
                 Ok(())
             }

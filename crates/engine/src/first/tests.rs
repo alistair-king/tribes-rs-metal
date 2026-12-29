@@ -66,7 +66,7 @@ pub(crate) fn volumes() -> BTreeMap<String, BTreeMap<String, Vec<u8>>> {
 #[ignore = "requires the first game"]
 fn all_volumes_and_pictures_can_be_read() {
     let volumes = volumes();
-    assert_eq!(volumes.len(), 135);
+    assert_eq!(volumes.len(), 187);
     let mut palettes: Vec<_> = volumes.values().flatten().collect();
     palettes.retain(|(name, _)| name.ends_with(".ppl"));
     assert_eq!(palettes.len(), 13);
@@ -122,7 +122,7 @@ fn all_ground_can_be_read() {
                 let ground = ground::read(end(".dtf"), end(".dtb"));
                 let ground = ground.unwrap_or_else(|e| panic!("{volume}: {e}"));
                 assert_eq!(ground.square, 8.);
-                assert_eq!(ground.light.len(), ground::CORNERS * ground::CORNERS);
+                assert_eq!(ground.light.len(), ground.corners().pow(2));
                 // The block knows its own lowest and highest place.
                 let block = end(".dtb");
                 let limit = |at: usize| f32::from_le_bytes(block[at..at + 4].try_into().unwrap());
@@ -132,7 +132,7 @@ fn all_ground_can_be_read() {
             });
         }
     });
-    assert_eq!(count, 45);
+    assert_eq!(count, 71);
 }
 
 /// All files of the game with this ending, with the volume they are in.
@@ -211,7 +211,7 @@ fn all_buildings_can_be_read() {
         .flat_map(|(volume, files)| files.iter().map(move |(name, bytes)| (volume, name, bytes)))
         .filter(|(_, name, _)| name.ends_with(".dis"))
         .collect();
-    assert_eq!(indices.len(), 736);
+    assert_eq!(indices.len(), 934);
     let results = std::sync::Mutex::new([0u32; 3]);
     std::thread::scope(|scope| {
         for part in indices.chunks(indices.len().div_ceil(8)) {
@@ -277,7 +277,7 @@ fn view(mission: &str) -> viewer::Viewer {
 #[ignore = "requires the first game"]
 fn all_missions_can_be_seen() {
     let missions = world::missions(&installed(), &nobody()).unwrap();
-    assert_eq!(missions.len(), 46);
+    assert_eq!(missions.len(), 72);
     let mut warnings = BTreeMap::<String, Vec<&str>>::new();
     let mut without_ground = Vec::new();
     for mission in &missions {
@@ -352,6 +352,11 @@ fn a_mission_can_be_seen() {
     shoot(&mut view("DangerousCrossing"), "bridge");
     shoot(&mut view("Snowblind"), "snowblind");
     shoot(&mut view("Stonehenge"), "stonehenge");
+    // One with small ground, and without its own light for buildings.
+    let mut lights = view("NorthernLights");
+    assert!(lights.warnings.is_empty(), "{:?}", lights.warnings);
+    lights.place([-150., -400., 200.], [0.5, -0.4]);
+    shoot(&mut lights, "northern-lights");
 }
 
 /// The light in the files was computed from the same sun as the mission's, so it
@@ -359,7 +364,6 @@ fn a_mission_can_be_seen() {
 #[test]
 #[ignore = "requires the first game"]
 fn the_ground_has_the_light_of_the_sun() {
-    use ground::{CORNERS, EDGE};
     let game = installed();
     let mut totals = BTreeMap::<String, (f32, u32)>::new();
     for mission in world::missions(&game, &nobody()).unwrap() {
@@ -378,6 +382,7 @@ fn the_ground_has_the_light_of_the_sun() {
             continue;
         };
         let ground = ground::read(&list, &block).unwrap();
+        let (edge, corners) = (ground.edge, ground.corners());
         let turn = (world.number(sun, "azimuth") + 90.).to_radians();
         let up = world.number(sun, "incidence").to_radians();
         let to = [turn.cos() * up.cos(), turn.sin() * up.cos(), up.sin()];
@@ -386,9 +391,9 @@ fn the_ground_has_the_light_of_the_sun() {
         for (rows, flip) in [("south first", 1.), ("north first", -1.)] {
             for (order, name) in [([0, 1, 2], "red first"), ([2, 1, 0], "blue first")] {
                 let mut wrong = 0.;
-                for i in (0..EDGE * EDGE).step_by(7) {
-                    let (x, y) = (1 + i % (EDGE - 1), 1 + i / EDGE % (EDGE - 1));
-                    let at = |x: usize, y: usize| ground.heights[y * CORNERS + x];
+                for i in (0..edge * edge).step_by(7) {
+                    let (x, y) = (1 + i % (edge - 1), 1 + i / edge % (edge - 1));
+                    let at = |x: usize, y: usize| ground.heights[y * corners + x];
                     let rise = [
                         at(x - 1, y) - at(x + 1, y),
                         (at(x, y - 1) - at(x, y + 1)) * flip,
@@ -398,7 +403,7 @@ fn the_ground_has_the_light_of_the_sun() {
                     let faces = (0..3).map(|i| rise[i] * to[i]).sum::<f32>() / long;
                     for c in 0..3 {
                         let wanted = (dim[c] + bright[c] * faces.max(0.)).min(1.);
-                        let found = f32::from(ground.light[y * CORNERS + x][order[c]]) / 255.;
+                        let found = f32::from(ground.light[y * corners + x][order[c]]) / 255.;
                         wrong += (wanted - found).abs();
                     }
                 }
@@ -407,7 +412,7 @@ fn the_ground_has_the_light_of_the_sun() {
                     if colored { ", coloured sun" } else { "" }
                 );
                 let total = totals.entry(key).or_default();
-                total.0 += wrong / (EDGE * EDGE / 7 * 3) as f32;
+                total.0 += wrong / (edge * edge / 7 * 3) as f32;
                 total.1 += 1;
             }
         }
@@ -576,12 +581,13 @@ fn players_move_as_in_the_original() {
             "steep" => ((x * 7 + y * 13) % 11) as f32,
             _ => -10_000.,
         };
-        let corners = (0..ground::CORNERS).flat_map(|y| (0..ground::CORNERS).map(move |x| (x, y)));
+        let corners = (0..257).flat_map(|y| (0..257).map(move |x| (x, y)));
         let ground = ground::Ground {
+            edge: 256,
             materials: String::new(),
             square: 8.,
             heights: corners.map(|(x, y)| height(x, y)).collect(),
-            squares: vec![ground::Square::default(); ground::EDGE * ground::EDGE],
+            squares: vec![ground::Square::default(); 256 * 256],
             light: Vec::new(),
         };
         let form = volumes.values().find_map(|files| files.get(building));
@@ -824,7 +830,7 @@ fn play_a_little(mission: &str) {
 #[ignore = "requires the first game"]
 fn players_join_every_mission() {
     let missions = world::missions(&installed(), &nobody()).unwrap();
-    assert_eq!(missions.len(), 46);
+    assert_eq!(missions.len(), 72);
     std::thread::scope(|scope| {
         for part in missions.chunks(missions.len().div_ceil(8)) {
             scope.spawn(|| part.iter().for_each(|mission| play_a_little(mission)));

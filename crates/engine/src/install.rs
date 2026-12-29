@@ -14,6 +14,9 @@ use std::{
 };
 
 const PREFIX: &[u8] = b"%MAINDIR%\\Tribes2\\GameData\\";
+/// The same for the last patch of the first game, which the same program made.
+const PATCH_PREFIX: &[u8] = b"%MAINDIR%\\";
+const PATCH_OFFSET: usize = 15661;
 const MIB: usize = 1024 * 1024;
 /// Where the first compressed stream starts.
 const OFFSET: usize = 15017;
@@ -66,20 +69,29 @@ pub struct Unpacker {
     /// How many bytes are done, and how many there are.
     pub done: usize,
     pub size: usize,
+    prefix: &'static [u8],
     names: HashMap<u32, Vec<String>>,
     index: usize,
 }
 impl Unpacker {
     pub fn open(installer: &Path) -> io::Result<Self> {
+        Self::open_at(installer, OFFSET, PREFIX)
+    }
+    /// The patch to version 1.11 of the first game.
+    pub fn open_patch(patch: &Path) -> io::Result<Self> {
+        Self::open_at(patch, PATCH_OFFSET, PATCH_PREFIX)
+    }
+    fn open_at(installer: &Path, offset: usize, prefix: &'static [u8]) -> io::Result<Self> {
         let installer = File::open(installer)?;
         let size = installer.size()?;
-        if size <= OFFSET as u64 || size > INSTALLER_LIMIT as u64 {
+        if size <= offset as u64 || size > INSTALLER_LIMIT as u64 {
             return Err(invalid("invalid installer size"));
         }
         Ok(Self {
             installer,
-            done: OFFSET,
+            done: offset,
             size: size as usize,
+            prefix,
             names: HashMap::new(),
             index: 0,
         })
@@ -124,7 +136,7 @@ impl Unpacker {
             let (data, sum) = self.stream()?;
             // The second stream is the setup script. It names all later files.
             if self.index == 1 {
-                self.names = file_names(&data);
+                self.names = file_names(&data, self.prefix);
             }
             self.index += 1;
             if let Some(names) = self.names.remove(&sum) {
@@ -153,17 +165,24 @@ impl Iterator for Unpacker {
     }
 }
 
-/// Each install record ends with the file's CRC-32 and its destination.
-fn file_names(script: &[u8]) -> HashMap<u32, Vec<String>> {
+/// Each install record ends with the file's CRC-32 and its destination. If it
+/// only has changes to a file, that name comes twice.
+fn file_names(script: &[u8], prefix: &[u8]) -> HashMap<u32, Vec<String>> {
     let mut names = HashMap::<u32, Vec<String>>::new();
-    for at in 4..script.len().saturating_sub(PREFIX.len()) {
-        let Some(rest) = script[at..].strip_prefix(PREFIX) else {
+    let mut at = 4;
+    while at < script.len() {
+        let Some(rest) = script[at..].strip_prefix(prefix) else {
+            at += 1;
             continue;
         };
         let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
         let name = String::from_utf8_lossy(&rest[..end]).replace('\\', "/");
-        if wanted(&name) {
-            let crc = u32::from_le_bytes(script[at - 4..at].try_into().unwrap());
+        let crc = u32::from_le_bytes(script[at - 4..at].try_into().unwrap());
+        at += prefix.len() + end;
+        let again = rest[end..].strip_prefix(b"\0\0");
+        if again.is_some_and(|again| again.starts_with(prefix)) {
+            at += 2 + prefix.len();
+        } else if wanted(&name) {
             names.entry(crc).or_default().push(name);
         }
     }
@@ -198,7 +217,9 @@ mod tests {
             script.extend(name.as_bytes());
             script.push(0);
         }
-        let names = file_names(&script);
+        let change = [PREFIX, b"base\\scripts.vl2\0"].concat();
+        script.extend([&10u32.to_le_bytes()[..], &change, b"\0", &change].concat());
+        let names = file_names(&script, PREFIX);
         assert_eq!(names.len(), 2);
         assert_eq!(names[&7], ["base/scripts.vl2", "Classic/copy.vl2"]);
         assert_eq!(names[&8], ["console_start.cs"]);

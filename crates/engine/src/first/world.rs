@@ -8,6 +8,7 @@ use super::{
     screen, server, shots, space, turrets, vehicles,
 };
 use crate::{
+    interior::{self, first::Index},
     invalid,
     matrix::{self, Transform, Vector},
     vfs::Vfs,
@@ -295,6 +296,10 @@ impl World {
         let blocks = self.data.iter().zip(FIRST_DATA..);
         let blocks = blocks.filter(move |(block, _)| block.class.eq_ignore_ascii_case(class));
         blocks.map(|(_, id)| id)
+    }
+    /// All data blocks.
+    pub(super) fn data_ids(&self) -> impl Iterator<Item = u32> {
+        FIRST_DATA..FIRST_DATA + self.data.len() as u32
     }
     /// Keep a value of the engine itself.
     pub(super) fn set_native(&mut self, id: u32, field: &str, value: Rc<str>) {
@@ -780,6 +785,19 @@ pub(super) fn things(vm: &Vm<World>) -> Vec<(u32, String)> {
         (!file.is_empty()).then(|| (id, format!("{}.dts", file.to_ascii_lowercase())))
     });
     buildings.chain(shapes).collect()
+}
+/// The files of a building. If a mission doesn't come with its own light for it,
+/// as `base2.0.dis`, the usual one is `base2.dis`.
+pub(super) fn building(files: &Vfs, file: &str) -> io::Result<Index> {
+    let usual = || {
+        let (name, number) = file.strip_suffix(".dis")?.rsplit_once('.')?;
+        let is_number = number.bytes().all(|letter| letter.is_ascii_digit());
+        is_number.then(|| format!("{name}.dis"))
+    };
+    let usual = Some(file)
+        .filter(|file| !files.is_file(file))
+        .and_then(|_| usual());
+    interior::first::index(&files.read(usual.as_deref().unwrap_or(file))?)
 }
 /// The ground of the mission and its south west corner.
 pub(super) fn ground(vm: &Vm<World>) -> io::Result<(Vector, Ground)> {

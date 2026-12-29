@@ -4,7 +4,7 @@
 
 `game_data(installer, cache) -> io::Result<PathBuf>` unpacks the installer once into `cache/GameData-SIZE` and returns that folder. If the folder exists, it is returned at once. It appears under its final name only when complete, so an interrupted start does no harm.
 
-The installer is a row of compressed streams. The second one is the setup script. `file_names` finds each file's checksum and destination in it, and `Unpacker` goes through the streams and matches them by checksum. It is an iterator over the files, reads 1 MB at a time and has one file in memory. Windows programs are skipped. Missing files are an error.
+The installer is a row of compressed streams. The second one is the setup script. `file_names` finds each file's checksum and destination in it, and leaves out records that only change a file. `Unpacker` goes through the streams and matches them by checksum. It is an iterator over the files, reads 1 MB at a time and has one file in memory. Windows programs are skipped. Missing files are an error. `Unpacker::open_patch` does the same with the patch of the first Tribes, which has the same format.
 
 ## `disk.rs`
 

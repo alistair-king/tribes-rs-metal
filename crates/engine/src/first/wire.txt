@@ -45,7 +45,7 @@ IRCChannel : GameBaseData
 MarkerData : GameBaseData
   shapeFile:S
 ShapeBaseData : GameBaseData
-  shapeFile:S shieldShapeName:S validateShape:i8+-1 shadowDetailMask:i8 explosionId:i8+-1
+  shapeFile:S @checksum shieldShapeName:S unnamed:i8+-1 shadowDetailMask:i8 explosionId:i8+-1
   damageSkinData:i8+-1 debrisId:w maxEnergy:w
   *16{ ?{ @slot sequence:S sequenceSound:i8+-1 } } isPerspective:b
 PlayerData : ShapeBaseData
@@ -84,7 +84,7 @@ VehicleData : StaticBaseData
 FlierData : VehicleData
   maxBank:w maxPitch:w lift:w maxAlt:w maxVertical:w accel:w groundDamageScale:w
 ProjectileData : GameBaseData
-  bulletShapeName:S explosionTag:w expRandCycle:w collideWithOwner:b ownerGraceMS:w
+  bulletShapeName:S @checksum explosionTag:w expRandCycle:w collideWithOwner:b ownerGraceMS:w
   collisionRadius:w mass:w maxLevelFlightDist:w terminalVelocity:w acceleration:w totalTime:w
   liveTime:w projSpecialTime:w isVisible:b lightRange:w lightColor[3]:w soundId:w
   explosionRadius:w
@@ -104,7 +104,7 @@ LightningData : ProjectileData
   bitmapName:S
 RepairEffectData : LightningData
 ExplosionData : GameBaseData
-  shapeName:S soundId:w timeScale:w faceCamera:b randomSpin:b
+  shapeName:S @checksum soundId:w timeScale:w faceCamera:b randomSpin:b
   hasLight?{ lightRange:w timeZero:w timeOne:w *3{ colors[3]:w } radFactors[3]:w }
   shiftPosition:b
 DebrisData : GameBaseData

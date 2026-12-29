@@ -2,7 +2,9 @@
 //! of Tribes 2, it holds the game's files as they are.
 use crate::{
     archive::{self, Entry},
-    disk, invalid,
+    disk,
+    install::Unpacker,
+    invalid,
 };
 use std::{
     fs, io,
@@ -12,6 +14,8 @@ use std::{
 
 /// Every copy of the game has this file, and Tribes 2 hasn't.
 const MARK: &str = "base/scripts.vol";
+/// Many copies come with the last patch, which has 26 more missions.
+const PATCH: &str = "/tribes18to111.exe";
 /// The largest file is a volume of 28 MB.
 const FILE_LIMIT: usize = 64 * 1024 * 1024;
 
@@ -24,7 +28,7 @@ pub fn is_game(folder: &Path) -> bool {
 /// The unpacked folder inside `cache`. It only appears once it is complete, so
 /// an interrupted run is retried.
 pub fn game_data(zip: &Path, cache: &Path) -> io::Result<PathBuf> {
-    let target = cache.join(format!("Tribes-{}", fs::metadata(zip)?.len()));
+    let target = cache.join(format!("Tribes-1.11-{}", fs::metadata(zip)?.len()));
     // Within one process, the others wait and then find it done.
     static UNPACKING: Mutex<()> = Mutex::new(());
     let _guard = UNPACKING.lock().unwrap_or_else(PoisonError::into_inner);
@@ -49,7 +53,19 @@ fn unpack(zip: &Path, folder: &Path) -> io::Result<()> {
         fs::create_dir_all(path.parent().unwrap())?;
         fs::write(path, entry.read(&zip, FILE_LIMIT)?)?;
     }
-    Ok(())
+    let is_patch = |entry: &&Entry| entry.name.to_ascii_lowercase().ends_with(PATCH);
+    let Some(entry) = entries.iter().find(is_patch) else {
+        return Ok(());
+    };
+    let patch = folder.join(&PATCH[1..]);
+    fs::write(&patch, entry.read(&zip, FILE_LIMIT)?)?;
+    for files in Unpacker::open_patch(&patch)? {
+        let (names, data) = files?;
+        for name in names {
+            fs::write(folder.join(name), &data)?;
+        }
+    }
+    fs::remove_file(patch)
 }
 /// The files of the game with their names in its folder, wherever that is.
 fn inside(entries: &[Entry]) -> io::Result<Vec<(&str, &Entry)>> {

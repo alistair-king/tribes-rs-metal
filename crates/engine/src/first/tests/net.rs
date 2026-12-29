@@ -420,7 +420,9 @@ fn a_letter_says_who_wants_to_join() {
         change(&mut letter);
         Letter::read(&letter.write()).unwrap().mistake()
     };
-    assert_eq!(mistake(|l| l.release = "1.11".into()), None);
+    assert_eq!(mistake(|l| l.release = "1.12".into()), None);
+    let old = mistake(|l| l.release = "1.0".into()).unwrap();
+    assert!(old.contains("version 1.11"));
     assert_eq!(mistake(|l| l.version = 2), Some("Wrong packet version."));
     assert_eq!(
         mistake(|l| l.game = "Hunters".into()),
@@ -430,6 +432,64 @@ fn a_letter_says_who_wants_to_join() {
         mistake(|l| l.release = "2.0".into()),
         Some("Wrong game version.")
     );
+}
+
+/// A server can ask for the same models as it has.
+#[test]
+#[ignore = "requires the first game"]
+fn models_have_to_be_those_of_the_server() {
+    const ASKED: [&str; 5] = ["Flag", "Chaingun", "larmor", "ChaingunBullet", "bulletExp0"];
+    let mut pair = Pair::new("Raindance");
+    let world = &mut pair.server.host;
+    for name in ASKED {
+        let id = world.find_data(name).unwrap();
+        world.set_native(id, "validateshape", "true".into());
+        if name != "larmor" {
+            world.set_native(id, "validatematerials", "true".into());
+        }
+    }
+    pair.join();
+    assert!(
+        pair.wait_until(12., |pair| pair.player.vm.host.mirror.is_some()
+            && *pair.player.vm.global("ServerMission") == *"Raindance")
+    );
+    assert_eq!(pair.mistake(), "");
+    pair.compare();
+    let there = &pair.player.vm.host;
+    for name in ASKED {
+        let here = &pair.server.host;
+        let id = here.find_data(name).unwrap();
+        let class = here.class(id);
+        let other = there
+            .all_data(&class)
+            .nth(data::place(here, id).unwrap() as usize);
+        let other = other.unwrap();
+        for field in [
+            "shapeFile",
+            "bulletShapeName",
+            "shapeName",
+            "validateShape",
+            "validateMaterials",
+        ] {
+            let [a, b] = [here.text(id, field), there.text(other, field)];
+            assert!(a.eq_ignore_ascii_case(b), "{name} {field}: {a} {b}");
+        }
+    }
+
+    let mut pair = Pair::new("Raindance");
+    let world = &mut pair.server.host;
+    let id = world.find_data("Flag").unwrap();
+    world.set_native(id, "validateshape", "true".into());
+    world.set_native(id, "checksum", "1".into());
+    pair.join();
+    assert!(pair.wait_until(12., |pair| !pair.mistake().is_empty()));
+    let text = "Client side model flag.dts or its textures do not match";
+    assert!(pair
+        .mistake()
+        .to_lowercase()
+        .starts_with(&text.to_lowercase()));
+    pair.wait(0.5);
+    assert!(pair.player.vm.host.mirror.is_none() && pair.guests().is_empty());
 }
 
 /// The data blocks of a server of the time are in a recording. Ours says the

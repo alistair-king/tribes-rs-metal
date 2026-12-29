@@ -243,7 +243,7 @@ impl Building<'_> {
         match name {
             "slot" => None,
             "datablock" | "explosion" => Some(self.ask(name, 'i', true).is_some()),
-            "muzzle" | "lights" => Some(false),
+            "muzzle" | "lights" | "checksum" => Some(false),
             _ => {
                 let steps = &table(FIRST).layouts.get(name)?.steps;
                 Some(self.has(steps))
@@ -261,6 +261,11 @@ impl Building<'_> {
                     if let Some(word) = self.ask("position", 'w', true) {
                         self.push("position", word);
                     }
+                }
+            }
+            "checksum" => {
+                if let Some(sum) = self.ask(name, 'w', true) {
+                    self.push(name, sum);
                 }
             }
             "explode" => {

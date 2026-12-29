@@ -3,7 +3,6 @@
 use super::{
     collision::{cross, dot, minus, point, Form, Solids},
     functions::number,
-    ground::EDGE,
     walls::Walls,
     world::World,
 };
@@ -151,7 +150,7 @@ impl Solids {
         for axis in 0..2 {
             let [a, b] = [place(0., axis), place(1., axis)];
             let first = a.min(b).ceil().max(0.) as i32;
-            let last = a.max(b).floor().min((EDGE * 3) as f32) as i32;
+            let last = a.max(b).floor().min((self.ground.edge * 3) as f32) as i32;
             cuts.extend((first..=last).map(|line| (line as f32 - a) / (b - a)));
         }
         cuts.retain(|part| (0. ..=1.).contains(part));

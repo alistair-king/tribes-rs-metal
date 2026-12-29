@@ -674,7 +674,20 @@ fn the_older_language() {
 }
 /// These were for a console that was gone before the game came out. Nothing runs
 /// them. The ground editor in `ted.vol` has more of the kind.
-const LEFT_OVER: [&str; 4] = ["changemission.cs", "keys.cs", "loadshow.cs", "trees.cs"];
+const LEFT_OVER: [&str; 11] = [
+    "changemission.cs",
+    "keys.cs",
+    "loadshow.cs",
+    "trees.cs",
+    // The patch came with a semicolon too many in these.
+    "missions/canyoncrusade.dsc",
+    "missions/darkaurora.dsc",
+    "missions/midnightmayhem.dsc",
+    "missions/olympusmons.dsc",
+    "missions/onesmallstep.dsc",
+    "missions/spartacus'sgauntlet.dsc",
+    "missions/sulfurious.dsc",
+];
 #[test]
 #[ignore = "requires the first game"]
 fn all_scripts_and_missions_of_the_first_game_are_valid() {
@@ -718,5 +731,5 @@ fn all_scripts_and_missions_of_the_first_game_are_valid() {
     bad.retain(|(place, _, _)| place != "ted.vol");
     let names: Vec<_> = bad.iter().map(|(_, name, _)| &**name).collect();
     assert_eq!(names, LEFT_OVER, "{bad:?}");
-    assert_eq!((counts["cs"], counts["mis"]), (170, 46));
+    assert_eq!((counts["cs"], counts["mis"]), (170, 72));
 }

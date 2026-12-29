@@ -10,10 +10,12 @@
 - [x] 2. **Ask gently.** At most 20 servers at once for a sign of life and 10 for details, as in the original. *Check:* 45 stand-ins, never more than 20 questions at a time.
 - [x] 3. **Only what was allowed.** Only the master and the servers that it names can be reached on the internet. *Check:* tests, and programs tied to this Mac, ask no real master.
 - [x] 4. **The real list.** The owner of this project opens the page and clicks REFRESH ALL. *Check:* servers show up with their names. Done on 29 December 2026: 50 servers in the saved list.
-- [ ] 5. **A real server.** The owner of "x64 Base" (`16.58.93.213:28001`) agreed that we join. `AGREED` in `local.rs` lets only this address through, and `-log FILE` writes down what both sides say. *Check:* the owner of this project joins by hand, walks, shoots and leaves.
+- [x] 5. **Version 1.11.** The first try on the real server ended with "requires version 1.11 or higher". Say that we are 1.11, understand marked models and their checksums, and unpack the missions of the patch. *Check:* our server marks a flag, a weapon, an armor, a shot and an explosion, and the player gets in. With a wrong checksum the player leaves with the message of the original.
+- [ ] 6. **A real server.** The owner of "x64 Base" (`16.58.93.213:28001`) agreed that we join. `AGREED` in `local.rs` lets only this address through, and `-log FILE` writes down what both sides say. *Check:* the owner of this project joins by hand, walks, shoots and leaves.
 
 ## Decisions
 
+- The checksums always come from the player's real files. If a server has other models, we don't get in, as with the original.
 - Servers of ours aren't announced to the master. The answer of the admin didn't cover that.
 - Joining other servers on the internet stays blocked. Each owner has to agree first.
 - No automatic tests against the master or the servers that it names.

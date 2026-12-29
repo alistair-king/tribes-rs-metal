@@ -14,7 +14,7 @@ unpack ──> vfs ──> vm (older language) ──> server ──> world ─�
 
 ## From files to objects
 
-- **`first/unpack.rs`**: `game_data(zip, cache)` takes the folder with the game out of the ZIP file, once, and returns where it is. `is_game(folder)` tells whether a folder holds the first game.
+- **`first/unpack.rs`**: `game_data(zip, cache)` takes the folder with the game out of the ZIP file, once, and returns where it is. If the ZIP file has the patch to version 1.11, the new files in it come along. What only changes a file is left out: that is the program itself, `scripts.vol`, where only the wish for the same models is new, and `Raindance.MIS`. `is_game(folder)` tells whether a folder holds the first game. Seven of the new missions (such as `OlympusMons`) have a mistake in the file with their description (`.dsc`), a semicolon too many. We report that and go on without it. We didn't check what the original does.
 - **`first/volume.rs`**: `directory(file)` lists what a `.vol` or `.ted` file holds. `Vfs::mount_volume(name)` adds a volume to the game's files, as the scripts of the game do.
 - **`vm`**: `Vm::language` is `First` if `Vfs::is_first()` says so. The parser then takes blocks such as `instant Turret "x" { … };`, and `exec("Item")` means `Item.cs`.
 - **`first/world.rs`**: `World` holds the objects of a mission as a class and a table of texts. Things with a place in the world also have a `Base`: position, team, power, damage and energy. `callback` runs a function of the scripts for an object: by its name on the map, its data block, its class name or its class, whichever exists first. `missions(game, user)` lists all missions.
@@ -120,7 +120,7 @@ What is missing: the page of the commander doesn't show enemies that only the se
 A server of the first game waits for others when its scripts make a `FearCSDelegate`. For now it only hears programs on the same computer (`Net::address`), and in tests none at all unless they say so. Both ends only ever talk to addresses in the local network (`network::is_near`).
 
 - **`first/net/line.rs`**: `Line` is one connection, without a socket. It numbers packets, says which ones arrived, repeats what must arrive, and notices silence. `ask`, `asked`, `welcome` and `refuse` are for joining, `leave` for the end. `receive` returns `Arrival`: news, the fate of our packets, and what to answer.
-- **`first/net/letter.rs`**: `Letter` is what a player says about themselves to join. `mistake` tells whether the versions fit.
+- **`first/net/letter.rs`**: `Letter` is what a player says about themselves to join. `mistake` tells whether the versions fit. `RELEASE` is the version that we say we are.
 - **`first/net/packet.rs`**: what is inside. `Body` is a packet of a server, `Request` one of a player. Both can be read and written.
 - **`first/net/link.rs`**: events. `Order` puts those that arrive into the right order. `Post` keeps those that leave until they arrived, and `fill` writes as many as fit into a packet.
 - **`first/net/port.rs`**: `Port` is the socket.
@@ -131,6 +131,7 @@ A server of the first game waits for others when its scripts make a `FearCSDeleg
 - **`first/net/facts.rs`**: `Teller` answers what a layout of `wire.txt` asks about an object. `mirror/objects.rs` and `mirror/own.rs` read the same values. `stamp` is for what players can follow by themselves, such as a grenade in flight, so that it isn't sent all the time.
 - **`first/net/news.rs`**: `News` posts events when something changed: teams, people, scores, orders, objectives, names, messages. Data blocks come once. `paths` are the ways of lifts, `heard` the sounds of scripts.
 - **`first/net/data.rs`**: data blocks as messages (`record`) and back (`fields`).
+- **`first/net/models.rs`**: whether players have the same models as the server. `prepare` calculates the checksums that the scripts of a server ask for, before the first player gets the data blocks, and keeps them in the field `checksum`. `mark` and `unmarked` put the wish in front of a name and take it away. `mistake` compares the checksum of a server with the player's own files. `Mirror` then leaves. Recordings aren't checked. In `wire.txt`, `@checksum` stands for a checksum that only follows a marked name.
 - Shots that ended, and vehicles and mines that blew up, stay in `World::remains` for two seconds, so that players elsewhere still hear how they ended.
 - **`first/net/call.rs`**: `Call` is the way to a server. A `Mirror` takes its messages from there, or from a recording. Moves are sent again until the server knows them. An item that the player uses goes with the next move, as in the original.
 - `Pace` in **`first/net.rs`** decides when to send and how much. Both sides agree on it.

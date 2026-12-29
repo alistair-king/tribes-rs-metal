@@ -6,7 +6,7 @@ mod first;
 mod write;
 
 pub use build::{build, Ask, Built, Unit};
-pub use first::data_class;
+pub use first::{data_class, MARKS};
 #[cfg(test)]
 pub use write::lies;
 pub use write::{class_number, known_class, write};
@@ -216,6 +216,12 @@ fn layout_of(protocol: u32, part: &str, class: &str) -> Option<&'static str> {
 }
 pub fn datablock_class(protocol: u32, number: u32) -> Read<&'static str> {
     class(List::Datablocks, protocol, number)
+}
+/// Whether a layout is another one, or belongs to a class that has it as parent.
+pub fn is_a(protocol: u32, class: &str, other: &str) -> bool {
+    let layouts = &table(protocol).layouts;
+    let parent = |class: &&str| layouts.get(class).and_then(|layout| layout.parent);
+    std::iter::successors(Some(class), parent).any(|class| class == other)
 }
 pub fn event_class(protocol: u32, number: u32) -> Read<&'static str> {
     class(List::Events, protocol, number)

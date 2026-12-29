@@ -155,6 +155,9 @@ impl Mirror {
         let number = |name| record.int(name).unwrap_or(0);
         let (kind, count, index) = (number("type"), number("count"), number("index"));
         if let Some(Value::Record(block)) = record.get("data") {
+            if matches!(self.source, Source::Server(_)) && self.mistake.is_none() {
+                self.mistake = models::mistake(vm, block);
+            }
             let name = data::name(block.class, index);
             vm.host.put_data(block.class, &name, data::fields(block));
             let part = (kind as f32 + (index + 1) as f32 / count.max(1) as f32) / TYPES;

@@ -4,6 +4,7 @@
 use crate::{
     first::{
         functions::number,
+        net::models,
         sounds::VOICE,
         world::{is_true, Fields, World},
     },
@@ -83,7 +84,7 @@ pub(in crate::first) fn fields(record: &Record) -> Fields {
             }
         };
         match *name {
-            "sequence" | "anim" | "slot" | "colors" | "textures" => (),
+            "sequence" | "anim" | "slot" | "colors" | "textures" | "checksum" | "unnamed" => (),
             "bmpName" => {
                 for (i, text) in texts.into_iter().enumerate() {
                     put(&format!("{name}{i}"), text);
@@ -117,7 +118,16 @@ pub(in crate::first) fn fields(record: &Record) -> Fields {
                 let speed = record.float(name).unwrap_or(0.);
                 put(name, matrix::print(&[speed * speed / 20.]));
             }
-            _ => put(name, texts.join("\t")),
+            _ => {
+                let text = texts.join("\t");
+                let (text, marks) = models::unmarked(&text);
+                for (name, is_on) in marks {
+                    if is_on {
+                        put(name, "true".into());
+                    }
+                }
+                put(name, text.into());
+            }
         }
     }
     let colors = all("colors");
@@ -230,7 +240,7 @@ const USUAL: [(&str, &str, &str); 43] = [
     ("RocketData", "isVisible", "1"),
     ("SeekingMissileData", "isVisible", "1"),
     ("SensorData", "pinger", "1"),
-    ("ShapeBaseData", "validateShape", "-1"),
+    ("ShapeBaseData", "unnamed", "-1"),
     ("TurretData", "FOV", "-1"),
     ("TurretData", "gunRange", "-1"),
 ];
@@ -324,6 +334,7 @@ pub(in crate::first) fn answer(world: &World, id: u32, class: &str, ask: &Ask) -
             let speed = (world.number(id, ask.name) * 20.).sqrt();
             Some(Value::Word(speed.to_bits()))
         }
+        "checksum" => models::sum(world, id).map(Value::Word),
         "textures" => as_asked(&row(ask.name, ask.slot)),
         name => {
             // Scripts put numbers after each other with spaces or tabs.
@@ -353,7 +364,7 @@ pub(in crate::first) fn answer(world: &World, id: u32, class: &str, ask: &Ask) -
                 Some(_) if text.is_empty() && name == "explosionTag" => Some(Value::Word(0)),
                 Some(_) => named(&text),
                 None if text.is_empty() && ask.optional => None,
-                None => as_asked(&text),
+                None => as_asked(&models::mark(world, id, (ask.layout, name), text)),
             }
         }
     }

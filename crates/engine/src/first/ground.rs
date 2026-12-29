@@ -3,11 +3,9 @@ use super::lzh;
 use crate::invalid;
 use std::io;
 
-/// Squares along each side of a block. The game repeats one block in both
-/// directions.
-pub const EDGE: usize = 256;
-/// Corners along each side.
-pub const CORNERS: usize = EDGE + 1;
+/// Most blocks have 256 squares along each side. Some missions of the last patch
+/// have fewer.
+const EDGES: [usize; 3] = [64, 128, 256];
 
 /// What covers one square.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -42,8 +40,11 @@ impl Square {
         ]
     }
 }
-/// Rows go from south to north, and each from west to east.
+/// Rows go from south to north, and each from west to east. The game repeats
+/// this block in both directions.
 pub struct Ground {
+    /// Squares along each side.
+    pub edge: usize,
     /// The file with the pictures.
     pub materials: String,
     /// Metres along a square.
@@ -52,6 +53,13 @@ pub struct Ground {
     pub squares: Vec<Square>,
     /// Red, green and blue at each corner.
     pub light: Vec<[u8; 3]>,
+}
+
+impl Ground {
+    /// Corners along each side.
+    pub fn corners(&self) -> usize {
+        self.edge + 1
+    }
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -93,9 +101,11 @@ pub fn read(list: &[u8], block: &[u8]) -> io::Result<Ground> {
     r.int()?;
     let details = r.int()?;
     let scale = r.int()?;
-    if 1usize.checked_shl(details.wrapping_sub(1)) != Some(EDGE) || scale > 8 {
+    let edge = 1usize.checked_shl(details.wrapping_sub(1)).unwrap_or(0);
+    if !EDGES.contains(&edge) || scale > 8 {
         return Err(invalid("ground of an unusual size"));
     }
+    let corners = edge + 1;
     let mut r = Reader(block);
     if r.take(4)? != b"GBLK" {
         return Err(invalid("not a block of ground"));
@@ -106,16 +116,16 @@ pub fn read(list: &[u8], block: &[u8]) -> io::Result<Ground> {
     r.expect("the scale of light", 0)?;
     r.take(8)?; // the lowest and the highest place
     for _ in 0..2 {
-        r.expect("the size", EDGE as u32)?;
+        r.expect("the size", edge as u32)?;
     }
-    let heights = r.packed("the size of heights", CORNERS * CORNERS * 4)?;
-    let squares = r.packed("the size of materials", EDGE * EDGE * 2)?;
+    let heights = r.packed("the size of heights", corners * corners * 4)?;
+    let squares = r.packed("the size of materials", edge * edge * 2)?;
     for _ in 0..11 {
         // Marks for the editor.
         let size = r.take(2)?;
         r.take(u16::from_le_bytes([size[0], size[1]]).into())?;
     }
-    let light = r.packed("the size of light", CORNERS * CORNERS * 2)?;
+    let light = r.packed("the size of light", corners * corners * 2)?;
     let heights: Vec<_> = heights
         .as_chunks()
         .0
@@ -128,6 +138,7 @@ pub fn read(list: &[u8], block: &[u8]) -> io::Result<Ground> {
     }
     let square = |&[flags, material]: &[u8; 2]| Square { material, flags };
     Ok(Ground {
+        edge,
         materials,
         square: (1 << scale) as f32,
         heights,

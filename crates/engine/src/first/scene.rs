@@ -5,7 +5,7 @@ mod windows;
 
 use self::figures::{Figure, Rows};
 use super::{
-    ground::{Ground, CORNERS, EDGE},
+    ground::Ground,
     local::Aim,
     materials,
     palette::{self, Kind, Palettes},
@@ -177,7 +177,7 @@ impl Scene {
             view.sun_color = world.floats(sun, "intensity");
             view.ambient = world.floats(sun, "ambient");
         }
-        let side = EDGE as f32 * ground.square;
+        let side = ground.edge as f32 * ground.square;
         let copy = |i: usize| {
             let by = [i % 3, i / 3].map(|n| n as f32 * side);
             matrix::add(corner, [by[0], by[1], 0.])
@@ -221,8 +221,8 @@ impl Scene {
             let [_, _, turn] = world.floats::<3>(id, "rotation");
             return ([x, y, z], -turn);
         }
-        let middle = ground.heights[CORNERS * (EDGE / 2) + EDGE / 2];
-        let side = EDGE as f32 * ground.square;
+        let middle = ground.heights[ground.corners() * (ground.edge / 2) + ground.edge / 2];
+        let side = ground.edge as f32 * ground.square;
         let at = |i: usize| corner[i] + side * 1.5;
         ([at(0), at(1), corner[2] + middle + ABOVE], 0.)
     }
@@ -282,19 +282,20 @@ impl Scene {
             .map(|material| self.picture(vm, feed, &material.name))
             .collect();
         let mut vertices = Vec::new();
-        for start in 0..(EDGE / TILE).pow(2) {
-            let (left, low) = (start % (EDGE / TILE) * TILE, start / (EDGE / TILE) * TILE);
+        let tiles = ground.edge / TILE;
+        for start in 0..tiles.pow(2) {
+            let (left, low) = (start % tiles * TILE, start / tiles * TILE);
             let mut groups = vec![Vec::new(); textures.len()];
             let mut heights = [f32::MAX, f32::MIN];
             for (x, y) in (0..TILE * TILE).map(|i| (left + i % TILE, low + i / TILE)) {
-                let square = ground.squares[y * EDGE + x];
+                let square = ground.squares[y * ground.edge + x];
                 let material = usize::from(square.material);
                 let Some(group) = groups.get_mut(material).filter(|_| !square.is_hole()) else {
                     continue;
                 };
                 let size = textures[material].map_or([1; 2], |texture| texture.size);
                 let corner = |dx: usize, dy: usize| {
-                    let i = (y + dy) * CORNERS + x + dx;
+                    let i = (y + dy) * ground.corners() + x + dx;
                     let height = ground.heights[i];
                     let [r, g, b] = ground.light[i];
                     // Half a dot less on each side, so that the other side of
@@ -580,7 +581,7 @@ impl Scene {
         })
     }
     fn building(&mut self, vm: &mut Vm<World>, feed: &mut Feed, file: &str) -> io::Result<Thing> {
-        let index = interior::first::index(&vm.files.read(file)?)?;
+        let index = world::building(&vm.files, file)?;
         let read = |name: &str| {
             let bytes = vm.files.read(name);
             bytes.map_err(|e| invalid(&format!("{name}: {e}")))

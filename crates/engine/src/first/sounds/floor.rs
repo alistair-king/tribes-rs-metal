@@ -2,7 +2,6 @@
 use crate::{
     first::{
         collision::{cross, dot, minus, Solids},
-        ground::EDGE,
         materials, ray, world,
         world::World,
     },
@@ -37,7 +36,7 @@ fn read(vm: &mut Vm<World>, id: u32) -> io::Result<Floor> {
         return Ok(Floor::Other);
     }
     let file = vm.host.text(id, "fileName").to_ascii_lowercase();
-    let index = interior::first::index(&vm.files.read(&file)?)?;
+    let index = world::building(&vm.files, &file)?;
     let kinds = kinds(vm, &index.materials)?;
     let surfaces = interior::first::surfaces(&vm.files.read(&index.form)?)?;
     let kind = |material: usize| kinds.get(material).copied().unwrap_or(0);
@@ -74,11 +73,12 @@ pub(super) fn under(vm: &mut Vm<World>, player: u32) -> Option<usize> {
 }
 /// The number of the land's material at a place. The land repeats itself.
 fn material(solids: &Solids, at: Vector) -> Option<usize> {
+    let edge = solids.ground.edge;
     let cell = |axis: usize| {
         let cell = (at[axis] - solids.corner[axis]) / solids.ground.square;
-        (cell.floor() as i64).rem_euclid(EDGE as i64) as usize
+        (cell.floor() as i64).rem_euclid(edge as i64) as usize
     };
-    let square = solids.ground.squares.get(cell(1) * EDGE + cell(0))?;
+    let square = solids.ground.squares.get(cell(1) * edge + cell(0))?;
     Some(square.material.into())
 }
 /// The surface that a point is on.
