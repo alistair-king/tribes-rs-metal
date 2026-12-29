@@ -49,6 +49,24 @@ Its tests draw real pictures with `tribes-mac`, so they need a Mac. File names o
 4. Then `Scene::draw` lists everything the player sees and hears. It places things between the last two steps, so motion looks smooth at any frame rate.
 5. `scene.m` in `crates/mac/native` draws the list and `sound.m` plays it. Neither knows anything about the game.
 
+## The app and its releases
+
+`src/app.rs` holds what is different if the program is inside of `Tribes.app`: `begin` goes to `~/Library/Application Support/Tribes2-rs` and asks for the game if there are no options, `unpack` asks for the player's copy, `accepts` shows the licence, and `run_server` keeps a window open that can stop a server. The windows are in `dialogs.rs` and `native/dialogs.m` of `crates/mac`.
+
+For a release, raise the version in `Cargo.toml`, run all tests, and then:
+
+```sh
+tools/release.sh
+```
+
+It makes `target/app/Tribes.app` and the ZIP file next to it, with the licences of all libraries. It stops if the program contains names of folders on your computer. Try the app, commit, and publish the ZIP file with the tag `v` and the version:
+
+```sh
+gh release create vVERSION target/app/Tribes-VERSION-apple-silicon.zip --target BRANCH --title "Tribes VERSION" --notes-file NOTES.md
+```
+
+The app is signed without an account at Apple, so players have to allow it once. The README tells them how.
+
 ## Rules we keep
 
 - **Scripts decide, the engine carries out.** Damage, scores, prices and game modes are never written in Rust. If you find yourself typing the name of a stock weapon in `crates/`, something is wrong.

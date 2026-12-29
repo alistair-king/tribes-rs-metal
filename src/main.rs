@@ -1,3 +1,5 @@
+mod app;
+
 use std::{
     collections::BTreeMap,
     env, io,
@@ -49,12 +51,21 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
+            if app::is_app() {
+                app::report(&e);
+            }
             ExitCode::FAILURE
         }
     }
 }
 fn start() -> io::Result<()> {
     let mut args: Vec<_> = env::args().skip(1).collect();
+    if app::is_app() {
+        match app::begin(args)? {
+            Some(more) => args = more,
+            None => return Ok(()),
+        }
+    }
     match args.first().map(String::as_str) {
         // It was a word before there was a switch.
         Some("-1" | "first") => return start_first(&args[1..]),
@@ -95,7 +106,7 @@ fn start_first(args: &[String]) -> io::Result<()> {
 
 /// Play in a window. Without a mission or a recording, it starts with the menu.
 fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
-    let game = install::game_data(Path::new(INSTALLER), Path::new("cache"))?;
+    let game = second_game()?;
     let user = Path::new("user");
     prepare_player(&game, user)?;
     let mut options = options.to_vec();
@@ -122,6 +133,7 @@ fn play(options: &[String], recording: Option<&Path>) -> io::Result<()> {
     let successor = play.close();
     result?;
     match successor {
+        Some(options) if app::is_app() => app::run_server(&options),
         Some(options) => Err(become_server(&options)),
         None => Ok(()),
     }
@@ -135,7 +147,20 @@ fn take_log(options: &mut Vec<String>) -> io::Result<Option<String>> {
     file.map(Some).ok_or_else(|| io::Error::other(HELP))
 }
 fn first_game() -> io::Result<PathBuf> {
-    unpack::game_data(Path::new(first::ARCHIVE), Path::new("cache"))
+    let archive = Path::new(first::ARCHIVE);
+    let unpack = || unpack::game_data(archive, Path::new("cache"));
+    match app::is_app() {
+        true => app::unpack(archive, "Tribes", unpack),
+        false => unpack(),
+    }
+}
+fn second_game() -> io::Result<PathBuf> {
+    let installer = Path::new(INSTALLER);
+    let unpack = || install::game_data(installer, Path::new("cache"));
+    match app::is_app() {
+        true => app::unpack(installer, "Tribes 2", unpack),
+        false => unpack(),
+    }
 }
 fn list_first_missions() -> io::Result<()> {
     for mission in world::missions(&first_game()?, Path::new(FIRST_USER))? {
@@ -205,12 +230,26 @@ fn prepare_player(game: &Path, user: &Path) -> io::Result<()> {
         return Ok(());
     }
     let licence = std::fs::read(game.join("base/EULA.txt"))?;
-    println!("{}", String::from_utf8_lossy(&licence));
-    print!("Do you accept this licence? Type yes to continue: ");
-    io::stdout().flush()?;
-    let mut answer = String::new();
-    io::stdin().read_line(&mut answer)?;
-    if !answer.trim().eq_ignore_ascii_case("yes") {
+    // Windows had letters of its own for these.
+    let letter = |byte: &u8| match byte {
+        0x91 | 0x92 => '\'',
+        0x93 | 0x94 => '"',
+        0x96 | 0x97 => '-',
+        byte => char::from(*byte),
+    };
+    let licence: String = licence.iter().map(letter).collect();
+    let accepts = match app::is_app() {
+        true => app::accepts(&licence),
+        false => {
+            println!("{licence}");
+            print!("Do you accept this licence? Type yes to continue: ");
+            io::stdout().flush()?;
+            let mut answer = String::new();
+            io::stdin().read_line(&mut answer)?;
+            answer.trim().eq_ignore_ascii_case("yes")
+        }
+    };
+    if !accepts {
         return Err(io::Error::other("the licence was not accepted"));
     }
     prefs::accept(&file, settings)
@@ -218,7 +257,7 @@ fn prepare_player(game: &Path, user: &Path) -> io::Result<()> {
 /// Run a dedicated server without graphics, let a few
 /// seconds pass and list the engine calls that are still missing.
 fn check_server(options: &[String]) -> io::Result<()> {
-    let game = install::game_data(Path::new(INSTALLER), Path::new("cache"))?;
+    let game = second_game()?;
     let mut args = vec!["-dedicated", "-nologin"];
     args.extend(options.iter().map(String::as_str));
     let mut vm = boot::boot(&Mac, &game, Path::new("user"), &args)?;
@@ -270,7 +309,7 @@ fn show_recording(file: &Path) -> io::Result<()> {
     if recording.cut {
         println!("The file ends too early.");
     }
-    let game = install::game_data(Path::new(INSTALLER), Path::new("cache"))?;
+    let game = second_game()?;
     let wheels = recording::wheels(Vfs::open(&game, Path::new("user"))?);
     let (mut connection, start) = recording.start(wheels).map_err(io::Error::other)?;
     println!("Mission:   {}", start.text("mission").unwrap_or("unknown"));

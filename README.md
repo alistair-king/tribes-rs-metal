@@ -35,6 +35,27 @@ Most of this works on the Mac and in the browser. These differ:
 
 This is for the Mac version. The one for the browser is [further below](#in-a-browser).
 
+### Download the app
+
+You need a Mac with Apple Silicon and macOS 14 or later. We only tested macOS 26. You also need your own copy of a game: `tribes2gsi.exe`, the installer of Tribes 2, or `tribes_fullgame.zip` for the first Tribes.
+
+1. Download the ZIP file from the [latest release](https://github.com/alistair-king/tribes2-rs/releases/latest), open it, and move **Tribes** to your Applications folder.
+2. Open it. macOS refuses the first time, because we have no paid account at Apple that vouches for the app. Click **Done**.
+3. Open **System Settings > Privacy & Security**, scroll down to the message about Tribes, and click **Open Anyway**. macOS asks once more, and then never again for this version.
+4. Choose a game, and then the file with your copy of it. The app unpacks it once, which takes about 610 MB for Tribes 2. The file is only read, never run.
+
+Only allow this for a file from the release page. If you'd rather not, build the program yourself as described below.
+
+Your settings, mods and recordings are in `~/Library/Application Support/Tribes2-rs/user/`. **Show Files in Finder** in the menu **Tribes** opens the folder above it. Where this page says `original/`, `cache/` or `user/`, the app means the folders there. To uninstall it, delete the app and that folder.
+
+The options below work with the app, too. In the Terminal, write this instead of `target/release/tribes`:
+
+```sh
+/Applications/Tribes.app/Contents/MacOS/tribes
+```
+
+### Build it yourself
+
 You need a Mac with Apple Silicon, the Xcode command line tools (`xcode-select --install`) and a current [Rust](https://www.rust-lang.org/tools/install). We build with Rust 1.100. `Cargo.toml` takes the place of a requirements file. The build downloads the few libraries it lists by itself.
 
 1. Put the installer of the base game at `original/tribes2gsi.exe`. Only this installer has been tested. It is read, never run.
@@ -48,10 +69,12 @@ The first start unpacks the installer into `cache/`, which takes about 610 MB.
 
 ## Play
 
-Start the program from the root of the repository, because it looks for `original/`, `cache/` and `user/` there.
+If you built the program, start it from the root of the repository, because it looks for `original/`, `cache/` and `user/` there. A switch in front of everything else chooses the game:
 
 ```sh
-target/release/tribes
+target/release/tribes       # Tribes 2, the same as with -2
+target/release/tribes -1    # the first Tribes, see below
+target/release/tribes help  # all commands
 ```
 
 The first time, it shows the licence of the game and asks whether you accept it. Then the original menu opens. **LAN GAME**, then **HOST**, starts a game of your own, with bots if you like.
@@ -233,7 +256,8 @@ In the first Tribes, the sizes are under **OPTIONS > Video**, and **APPLY** sets
 | `crates/web/` | The version for browsers: the start page, and what runs the engine there. See [web.md](docs/documentation/web.md) |
 | `crates/gpu/` | Graphics for browsers, with WebGPU |
 | `crates/frame/` | What the engine and the others tell each other: pictures, sounds and keys, only as data |
-| `src/main.rs` | The program for the Mac |
+| `src/` | The program for the Mac, and what is different in the app (`app.rs`) |
+| `tools/release.sh` | Packs the app for a release |
 | `tests/mods/` | Small mods that define what "fully scriptable" means |
 | `docs/` | The [modding guide](docs/modding.md), a [page for each module](docs/documentation/README.md), and what we learned from the original program |
 | `plans/` | Plans, finished and unfinished |

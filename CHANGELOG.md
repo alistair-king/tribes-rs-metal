@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.32 — 2026-12-29
+
+### Added
+
+- An app for players without Rust, under [Releases](https://github.com/alistair-king/tribes2-rs/releases). It asks which game to play and for your own copy of it, and keeps its files in `~/Library/Application Support/Tribes2-rs/`. `tools/release.sh` packs it.
+- **Show Files in Finder** in the menu of the program opens the folder with your settings, mods and recordings.
+
 ## 0.3.31 — 2026-12-29
 
 ### Added

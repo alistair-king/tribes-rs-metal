@@ -1,5 +1,6 @@
 //! The window, Metal, sound and everything else that only macOS has.
 mod clock;
+pub mod dialogs;
 mod keys;
 mod sent;
 mod sound;

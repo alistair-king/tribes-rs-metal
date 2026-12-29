@@ -361,6 +361,7 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     NSString *text = event.characters;
     for (NSUInteger i = 0; i < text.length; i++) [self send:SceneText code:[text characterAtIndex:i] down:YES event:event x:0 y:0];
 }
+- (void)showFiles:(id)sender { [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:NSFileManager.defaultManager.currentDirectoryPath]]; }
 - (void)quit:(id)sender { [self.window performClose:nil]; }
 // The tag of an item says what it shows.
 - (void)toggle:(NSMenuItem *)item {
@@ -433,6 +434,9 @@ static NSMenu *mainMenu(NSString *title, GameView *view) {
     NSMenu *bar = [NSMenu new];
     // macOS shows the first one under the name of the program.
     NSMenu *program = [[NSMenu alloc] initWithTitle:title];
+    // Mods, scripts and recordings of players go there.
+    [program addItemWithTitle:@"Show Files in Finder" action:@selector(showFiles:) keyEquivalent:@""].target = view;
+    [program addItem:NSMenuItem.separatorItem];
     [program addItemWithTitle:[@"Quit " stringByAppendingString:title] action:@selector(quit:) keyEquivalent:@"q"].target = view;
     NSMenu *diagnostics = [[NSMenu alloc] initWithTitle:@"Diagnostics"];
     NSString *names[] = {@"Show FPS", @"Show Frame Times"}, *keys[] = {@"f", @"t"};

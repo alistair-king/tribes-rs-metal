@@ -3,12 +3,21 @@ use std::{env, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=native/scene.h");
     println!("cargo:rerun-if-changed=native/sound.h");
+    println!("cargo:rerun-if-changed=native/dialogs.h");
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     let out = env::var("OUT_DIR").unwrap();
     // Objects of files that are gone would stay in an old one.
     let _ = std::fs::remove_file(format!("{out}/libnative.a"));
     let mut ar = Command::new("ar");
     ar.args(["rcs", &format!("{out}/libnative.a")]);
-    for source in ["scene.m", "sound.m", "network.c", "keys.c", "thread.c"] {
+    for source in [
+        "scene.m",
+        "dialogs.m",
+        "sound.m",
+        "network.c",
+        "keys.c",
+        "thread.c",
+    ] {
         println!("cargo:rerun-if-changed=native/{source}");
         let object = format!("{out}/{source}.o");
         let mut clang = Command::new("xcrun");
