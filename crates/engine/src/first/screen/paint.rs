@@ -45,6 +45,7 @@ pub(super) const FORMATTED: [&str; 3] = [
 /// The pictures around a page.
 const BORDER: u32 = 170_018;
 const SLIDER: &str = "ShellSliderCtrl.pba";
+const METER: &str = "sf_white_10.pft";
 const WHITE: [u8; 4] = [255; 4];
 
 pub(super) struct Painter<'a> {
@@ -117,10 +118,49 @@ pub(in crate::first) fn draw(
         painter.control(*page);
     }
     painter.unfolded();
+    painter.diagnostics();
     painter.windows
 }
 
 impl Painter<'_> {
+    /// What the menu of the system switched on.
+    fn diagnostics(&mut self) {
+        let meter = &self.vm.host.screens.meter;
+        let rate = (meter.shows_rate).then(|| format!("{:.0} FPS", meter.rate));
+        let rows = meter.table.clone();
+        let Some(font) = self
+            .font(METER)
+            .filter(|_| rate.is_some() || !rows.is_empty())
+        else {
+            return;
+        };
+        let line = font.height + 3;
+        let [wide, _] = self.clip.size;
+        if let Some(text) = rate {
+            let size = [font.width(&text) + 8, line];
+            // Below the compass, and the chat has the middle.
+            let at = [wide - size[0] - 4, 100 - line - 2];
+            self.shade(Rect { at, size });
+            self.text(Some(&font), [at[0] + 4, at[1] + 1], &text);
+        }
+        // The numbers end at the second and third of these.
+        let ends = [4, 144, 200];
+        let size = [ends[2] + 4, line * rows.len() as i32];
+        let [left, top] = [wide - size[0] - 4, 100];
+        self.shade(Rect {
+            at: [left, top],
+            size,
+        });
+        for (row, y) in rows.iter().zip((top + 1..).step_by(line as usize)) {
+            for (i, text) in row.iter().enumerate() {
+                let start = if i == 0 { 0 } else { font.width(text) };
+                self.text(Some(&font), [left + ends[i] - start, y], text);
+            }
+        }
+    }
+    fn shade(&mut self, rect: Rect) {
+        self.quad(rect, 0, [[0.; 2]; 2], [0, 0, 0, 160]);
+    }
     pub(super) fn window(&mut self, area: Rect, scenery: Scenery) {
         let scaled = |rect: Rect| {
             let [x, y] = rect.at;

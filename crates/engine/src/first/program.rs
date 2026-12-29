@@ -5,13 +5,14 @@ use super::{
     mirror,
     player::TICK,
     scene::Scene,
-    screen::{self, Art, USUAL},
+    screen::{self, settings, Art, USUAL},
     server, sounds,
     world::World,
 };
 use crate::{
     draw::{Event, Feed, Game, Kind, View},
     matrix::{self, Transform},
+    sizes,
     vfs::Vfs,
     vm::{Level, Vm},
 };
@@ -19,13 +20,12 @@ use std::{collections::HashMap, io, path::Path};
 
 /// What the window of the original does and ours has no use for: drivers,
 /// music from a disc and the services on the internet of 1998.
-const UNUSED: [&str; 31] = [
+const UNUSED: [&str; 30] = [
     "newClient",
     "deleteClient",
     "inputActivate",
     "inputDeactivate",
     "setWindowedDevice",
-    "setFSResolution",
     "setGamma",
     "resetUpdateRegion",
     "flushTextureCache",
@@ -81,12 +81,20 @@ const SETTINGS: [(&str, &str); 23] = [
     ("weatherPrecipitation", "True"),
 ];
 
+/// The size of the window or screen in the settings.
+const SIZE: &str = "pref::VideoFullScreenRes";
+/// In the original, more pixels made what a match shows above the mission
+/// smaller. Ours always draws all of them, so the player chooses that instead.
+const HUD: &str = "pref::HudSize";
+const HUD_SIZES: [[i32; 2]; 5] = [USUAL, [800, 600], [1024, 768], [1280, 960], [1600, 1200]];
+
 pub struct Program {
     pub vm: Vm<World>,
     art: Art,
     feed: Feed,
-    /// Pixels of the window for each one of the screen.
-    scale: f32,
+    /// Pixels of the window for each one of the screen, on usual pages and in a
+    /// match.
+    scales: [f32; 2],
     /// Seconds that are not a whole step yet.
     rest: f64,
     /// The mission, and the number of its ground.
@@ -95,8 +103,8 @@ pub struct Program {
     before: HashMap<u32, Transform>,
     /// What the player steered one tick ago, and how far it was turned.
     turned: Option<(u32, [f32; 2])>,
-    /// The size of the window, for when it no longer has the whole screen.
-    window: [i32; 2],
+    /// What the menu of the system shows as chosen, of `HUD_SIZES`.
+    told: Option<usize>,
 }
 impl Program {
     /// `options` are those of the original command line.
@@ -117,32 +125,45 @@ impl Program {
             vm,
             art: Art::default(),
             feed: Feed::default(),
-            scale: 1.,
+            scales: [1.; 2],
             rest: 0.,
             scene: None,
             before: HashMap::new(),
             turned: None,
-            window: USUAL,
+            told: None,
         })
     }
     /// The window is gone, and scripts save the settings.
     pub fn close(mut self) {
         self.vm.call("onExit", &[]);
     }
-    /// Scripts may want the whole screen, or only a window.
-    fn set_mode(&mut self, size: [f32; 2]) {
+    /// The player chose the size of the window, or the whole screen.
+    fn set_mode(&mut self) {
         let screens = &mut self.vm.host.screens;
-        if !screens.is_full {
-            self.window = size.map(|n| n as i32);
-        }
-        let wanted = screens.wants_full.take();
-        let Some(full) = wanted.filter(|full| *full != screens.is_full) else {
+        let full = screens.wants_full.take().unwrap_or(screens.is_full);
+        let Some(wish) = screens.wants_size.take() else {
             return;
         };
         let platform = self.vm.platform;
-        let whole = platform.screen().map(|screen| screen.whole);
-        let size = whole.filter(|_| full).unwrap_or(self.window);
+        let size = sizes::fitting(&sizes::of(platform), wish, full);
+        self.vm.set_global(SIZE, settings::size_name(size));
         platform.set_mode(size, full);
+    }
+    /// How large the page of a match is, at least. The menu shows it.
+    fn hud_size(&mut self) -> [i32; 2] {
+        let wish = settings::size(&self.vm.global(HUD));
+        let chosen = HUD_SIZES.iter().position(|size| *size == wish);
+        let chosen = chosen.unwrap_or(0);
+        if self.told != Some(chosen) {
+            self.told = Some(chosen);
+            let names = HUD_SIZES.map(|[w, h]| format!("{w} x {h}"));
+            let names = names.each_ref().map(String::as_str);
+            self.vm.platform.set_menu("HUD Size", &names, chosen);
+        }
+        HUD_SIZES[chosen]
+    }
+    fn scale(&self) -> f32 {
+        self.scales[usize::from(screen::shows_world(&self.vm.host))]
     }
     /// Lines of the console that say what is missing.
     pub fn warnings(&self) -> Vec<&str> {
@@ -211,20 +232,36 @@ impl Game for Program {
             self.vm.host.screens.is_full = event.down != 0;
             return;
         }
+        let size = HUD_SIZES.get(event.code as usize);
+        match (event.kind, size) {
+            (Kind::Show | Kind::Time, _) => self.vm.host.screens.meter.event(&event),
+            (Kind::Choice, Some(size)) => self.vm.set_global(HUD, settings::size_name(*size)),
+            _ => {}
+        }
         if event.kind == Kind::Motion && event.code == 0 {
-            event.x /= self.scale;
-            event.y /= self.scale;
+            event.x /= self.scale();
+            event.y /= self.scale();
         }
         if !local::event(&mut self.vm, &event) {
             screen::event(&mut self.vm, &event);
         }
     }
     fn frame(&mut self, seconds: f64, size: [f32; 2]) -> &mut Feed {
-        self.set_mode(size);
+        if self.vm.host.screens.meter.count(seconds) {
+            let rate = self.vm.host.screens.meter.rate;
+            self.vm
+                .set_global("ConsoleWorld::FrameRate", format!("{rate:.2} fps"));
+            let time = format!("{:.2}", 1000. / rate);
+            self.vm.set_global("ConsoleWorld::msecsPerFrame", time);
+        }
+        self.set_mode();
         // As large as fits. A wider window shows a wider page.
-        self.scale = (size[0] / USUAL[0] as f32).min(size[1] / USUAL[1] as f32);
-        let page = size.map(|n| (n / self.scale).round() as i32);
-        screen::set_size(&mut self.vm.host, page);
+        self.scales = [USUAL, self.hud_size()]
+            .map(|least| (size[0] / least[0] as f32).min(size[1] / least[1] as f32));
+        let pages = self
+            .scales
+            .map(|scale| size.map(|n| (n / scale).round() as i32));
+        screen::set_sizes(&mut self.vm.host, pages);
         // After a long pause the game doesn't catch up.
         self.rest += seconds.min(0.25);
         let time = (self.rest / f64::from(TICK)).floor() * f64::from(TICK);
@@ -247,8 +284,9 @@ impl Game for Program {
         }
         let eye = aim.as_ref().map(|aim| aim.eye);
         sounds::listen(&mut self.vm, eye, &mut self.feed.speaker);
+        let scale = self.scale();
         let (vm, art, feed) = (&mut self.vm, &mut self.art, &mut self.feed);
-        let windows = screen::draw(vm, art, feed, self.scale, aim);
+        let windows = screen::draw(vm, art, feed, scale, aim);
         self.feed.close_view(0);
         if let Some((_, scene)) = &mut self.scene {
             scene.fill_windows(&mut self.vm, &mut self.feed, windows, aim);

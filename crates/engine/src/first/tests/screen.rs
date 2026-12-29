@@ -1043,3 +1043,113 @@ fn the_bar_grows_while_a_mission_arrives() {
     }
     let _ = std::fs::remove_dir_all(user);
 }
+
+/// A Mac with a small screen, which remembers what it was asked for.
+struct Desk;
+type Shown = (Vec<([i32; 2], bool)>, Vec<usize>);
+static SHOWN: std::sync::Mutex<Shown> = std::sync::Mutex::new((Vec::new(), Vec::new()));
+impl crate::draw::Platform for Desk {
+    fn screen(&self) -> Option<crate::draw::Screen> {
+        Some(crate::draw::Screen {
+            whole: [2560, 1600],
+            open: [2560, 1600],
+            sizes: vec![[1280, 800], [2560, 1600], [1680, 1050], [1024, 768]],
+        })
+    }
+    fn set_mode(&self, size: [i32; 2], full: bool) {
+        SHOWN.lock().unwrap().0.push((size, full));
+    }
+    fn set_menu(&self, title: &str, items: &[&str], chosen: usize) {
+        assert_eq!((title, items.len()), ("HUD Size", 5));
+        SHOWN.lock().unwrap().1.push(chosen);
+    }
+}
+/// Sizes are chosen on the page of the original, and the rest in the menu of
+/// the Mac.
+#[test]
+#[ignore = "requires the first game"]
+fn the_window_and_the_hud_have_sizes() {
+    const WINDOW: [f32; 2] = [1920., 1200.];
+    let modes = || std::mem::take(&mut SHOWN.lock().unwrap().0);
+    let marks = || std::mem::take(&mut SHOWN.lock().unwrap().1);
+    let (mut program, user) = menu();
+    program.vm.platform = &Desk;
+    // The settings of a new player want the whole screen with 640x480.
+    program.frame(0.02, WINDOW);
+    assert_eq!(modes(), [([2560, 1600], true)]);
+    assert_eq!(marks(), [0]);
+    program.vm.eval_text("AddPlayerConfig(\"Somebody\");");
+    host(&mut program);
+    program.frame(0., WINDOW);
+
+    // Only the page of the match changes, and the crosshair stays in the middle.
+    let page = |program: &Program| program.vm.host.screens.size;
+    assert_eq!(page(&program), [768, 480]);
+    shoot(&mut program, "hud-large");
+    let tell = |program: &mut Program, kind, code, down, x| {
+        let event = Event {
+            x,
+            ..input(kind, "", code, down)
+        };
+        program.event(event);
+    };
+    let still = program.frame(0., WINDOW).draws.len();
+    tell(&mut program, Kind::Choice, 2, 0, 0.);
+    program.frame(0., WINDOW);
+    assert_eq!((page(&program), marks()), ([1229, 768], vec![2]));
+    for code in [0, 1] {
+        tell(&mut program, Kind::Show, code, 1, 0.);
+    }
+    for _ in 0..51 {
+        program.frame(0.02, WINDOW);
+        tell(&mut program, Kind::Time, 0, 0, 2.25);
+    }
+    let meter = &program.vm.host.screens.meter;
+    assert_eq!(meter.table[1][1], "20.0");
+    let rate = program.vm.global("ConsoleWorld::FrameRate");
+    // An average that still knows the faster pictures before.
+    assert!(rate.starts_with("50.") && rate.ends_with(" fps"), "{rate}");
+    shoot(&mut program, "hud-small");
+    tell(&mut program, Kind::Choice, 0, 0, 0.);
+    shoot(&mut program, "hud-large-meter");
+    for code in [0, 1] {
+        tell(&mut program, Kind::Show, code, 0, 0.);
+    }
+    let after = program.frame(0., WINDOW).draws.len();
+    assert!(after.abs_diff(still) < 20, "{still} and then {after} draws");
+    tell(&mut program, Kind::Choice, 4, 0, 0.);
+    program.frame(0., WINDOW);
+    assert_eq!(page(&program), [1920, 1200]);
+
+    // A usual page is as large as before, and the match keeps its size.
+    open_settings(&mut program);
+    program.frame(0., WINDOW);
+    assert_eq!(page(&program), [768, 480]);
+    let page = named(&program, "FearGui::FGMenuItem");
+    let items = program.vm.host.controls().into_iter();
+    let mut items = items.filter(|(_, class, ..)| *class == "FearGui::FGMenuItem");
+    let video = items.find(|(id, ..)| {
+        let text = &program.vm.host.screens.at(*id).text;
+        text.to_lowercase().contains("video")
+    });
+    click(&mut program, video.map_or(page, |found| found.0));
+    shoot(&mut program, "settings-sizes");
+    let shown = "Control::getValue(IDCTG_OPTS_VID_RES)";
+    assert_eq!(program.vm.eval_text(shown).to_string(), "2560x1600");
+    let list = "FGCombo::findEntry(IDCTG_OPTS_VID_RES, \"1680x1050\")";
+    assert_eq!(program.vm.eval_text(list).to_string(), "1");
+    let choose = format!("FGCombo::setSelected(IDCTG_OPTS_VID_RES, {list});");
+    program.vm.eval_text(&choose);
+    program.vm.eval_text("OptionsVideo::onApply();");
+    program.frame(0., WINDOW);
+    assert_eq!(modes(), [([1680, 1050], true)]);
+    // The settings are there the next time.
+    program.close();
+    let mut program = Program::start(&installed(), &user, &[]).unwrap();
+    program.vm.platform = &Desk;
+    marks();
+    program.frame(0., WINDOW);
+    assert_eq!(marks(), [4]);
+    assert_eq!(modes()[0].0, [1680, 1050]);
+    let _ = std::fs::remove_dir_all(user);
+}

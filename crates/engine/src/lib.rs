@@ -24,6 +24,7 @@ pub mod play;
 pub mod prefs;
 mod sight;
 pub mod sim;
+mod sizes;
 mod spawns;
 mod terrain;
 mod times;

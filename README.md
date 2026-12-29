@@ -199,6 +199,8 @@ Choose **Diagnostics > Show FPS** in the menu bar, or press ⌘F. The key also w
 
 If one of the last two goes above the time between two refreshes, that is what held a frame up.
 
+In the first Tribes, the sizes are under **OPTIONS > Video**, and **APPLY** sets them. The menus of the Mac work there, too, with the number above the table. **HUD Size** in the menu bar (⌘1 to ⌘5) says for how many pixels the display of a match is laid out: 640 x 480 is the largest, and 1600 x 1200 leaves the most room to see. Menus keep their size.
+
 ## How the project is laid out
 
 | Folder | What is in it |

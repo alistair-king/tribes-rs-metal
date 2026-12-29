@@ -62,6 +62,12 @@ const TABLE: &[Row] = &[
         vm.host.screens.wants_full = Some(truth(&a[1]));
         text_of(true)
     }),
+    // Settings of a computer that had other sizes come here, too. What fits is
+    // known once there is a window.
+    ("setFSResolution", 2, 2, |vm, a| {
+        vm.host.screens.wants_size = Some(super::settings::size(&a[1]));
+        text_of(true)
+    }),
     ("cursorOn", 1, 1, |vm, _| {
         vm.host.screens.shows_cursor = true;
         ().into()

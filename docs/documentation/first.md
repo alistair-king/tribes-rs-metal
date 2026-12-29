@@ -66,7 +66,7 @@ The [notes on the original program](../original-executable.md#how-players-of-the
 
 ## The screens
 
-`Program` in **`first/program.rs`** is the player's side: `start(game, user, options)` runs `console.cs` as `Tribes.exe` would, and the scripts open the menu. It is a `Game`, so a window gives it events and asks it for pictures. The page is always 480 high and is enlarged to the window. Player and server share one script engine, as in the original when you host yourself. `advance` runs both in steps of 32 ms, and `draw_world` shows places between two of them. Functions for drivers, disc music and old internet services do nothing.
+`Program` in **`first/program.rs`** is the player's side: `start(game, user, options)` runs `console.cs` as `Tribes.exe` would, and the scripts open the menu. It is a `Game`, so a window gives it events and asks it for pictures. Usual pages are laid out for 640 × 480 and enlarged to the window. The page of a match is laid out for the size in `$pref::HudSize`, which the menu **HUD Size** of the Mac sets, because more pixels made it smaller in the original. `Screens::sizes` has both. `setFSResolution` keeps the wish of the player, and `set_mode` carries it out once there is a window. Player and server share one script engine, as in the original when you host yourself. `advance` runs both in steps of 32 ms, and `draw_world` shows places between two of them. Functions for drivers, disc music and old internet services do nothing.
 
 Between the player and the server:
 

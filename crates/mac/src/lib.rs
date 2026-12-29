@@ -66,6 +66,7 @@ extern "C" {
     fn new_rsa_key(bits: i32, out: *mut u8, most: usize) -> usize;
     fn work_quietly();
     fn scene_mode(width: i32, height: i32, full: i32);
+    fn scene_menu(title: *const i8, items: *const i8, chosen: i32);
     fn scene_screen(whole: *mut i32, open: *mut i32, sizes: *mut [i32; 2], most: i32) -> i32;
     fn scene_picture(shader: *const i8, f: *const Frame, w: u32, h: u32, rgba: *mut u8) -> i32;
 }
@@ -192,6 +193,13 @@ impl Platform for Mac {
     fn set_mode(&self, size: [i32; 2], full: bool) {
         // SAFETY: plain numbers, and the game runs in its window.
         unsafe { scene_mode(size[0], size[1], i32::from(full)) }
+    }
+    fn set_menu(&self, title: &str, items: &[&str], chosen: usize) {
+        let [title, items] =
+            [title.into(), items.join("\n")].map(|text| CString::new(text).unwrap());
+        // SAFETY: both texts live until the call returns, and the game runs in
+        // its window.
+        unsafe { scene_menu(title.as_ptr(), items.as_ptr(), chosen as i32) }
     }
     fn graphics(&self) -> [&'static str; 2] {
         ["Apple", "Metal"]

@@ -4,6 +4,7 @@ use super::{find, functions, Control};
 use crate::{
     draw::{Event, Kind},
     first::{keys, world::World},
+    sizes,
     vm::Vm,
 };
 
@@ -18,12 +19,18 @@ const SAVED: &str = "config.cs";
 const TEXTS: std::ops::RangeInclusive<u32> = 140_415..=140_422;
 const DEFAULTS: u32 = 140_426;
 const REVERT: u32 = 140_427;
-/// There is one way to draw, and it fits every window.
-const CHOICES: [(&str, &str); 3] = [
-    ("IDCTG_OPTS_VID_WINDOW", "Software"),
-    ("IDCTG_OPTS_VID_FULLSCRN", "Software"),
-    ("IDCTG_OPTS_VID_RES", "640x480"),
-];
+/// There is one way to draw.
+const DRIVERS: [&str; 2] = ["IDCTG_OPTS_VID_WINDOW", "IDCTG_OPTS_VID_FULLSCRN"];
+const DRIVER: &str = "Software";
+const SIZES: &str = "IDCTG_OPTS_VID_RES";
+/// A size as the settings have it, such as 640x480.
+pub(in crate::first) fn size(text: &str) -> [i32; 2] {
+    let mut numbers = text.split('x').map(|n| n.trim().parse().unwrap_or(0));
+    [0; 2].map(|_| numbers.next().unwrap_or(0))
+}
+pub(in crate::first) fn size_name([w, h]: [i32; 2]) -> String {
+    format!("{w}x{h}")
+}
 
 fn is_page(vm: &Vm<World>, page: u32) -> bool {
     vm.host.name(page).eq_ignore_ascii_case(PAGE)
@@ -41,6 +48,15 @@ fn root(vm: &Vm<World>) -> Option<u32> {
     vm.host.screens.open.first().copied()
 }
 
+/// What a combo box offers.
+fn fill(vm: &mut Vm<World>, control: &str, choices: Vec<String>) {
+    let Some(id) = find(vm, control) else { return };
+    let list = &mut vm.host.screens.at_mut(id).list;
+    list.clear();
+    for (i, choice) in choices.iter().enumerate() {
+        list.add(choice, i as i32);
+    }
+}
 pub(super) fn opened(vm: &mut Vm<World>, page: u32) {
     if !is_page(vm, page) {
         return;
@@ -48,12 +64,10 @@ pub(super) fn opened(vm: &mut Vm<World>, page: u32) {
     keys::save(vm, &format!("temp\\{OLD}"));
     tell(vm, page, "", "");
     can_revert(vm, page, false);
-    for (control, choice) in CHOICES {
-        if let Some(id) = find(vm, control) {
-            let list = &mut vm.host.screens.at_mut(id).list;
-            list.clear();
-            list.add(choice, 0);
-        }
+    let sizes = sizes::of(vm.platform).into_iter().map(size_name);
+    fill(vm, SIZES, sizes.collect());
+    for control in DRIVERS {
+        fill(vm, control, vec![DRIVER.into()]);
     }
     let items = controls(vm, page, |control| control.is(ITEM));
     for id in &items {

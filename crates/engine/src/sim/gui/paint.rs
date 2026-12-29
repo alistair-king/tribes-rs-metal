@@ -192,17 +192,17 @@ pub(in super::super) fn paint(
 impl Painter<'_> {
     /// Not a dialog as in the original, because the highest dialog gets the keys.
     fn diagnostics(&mut self, vm: &mut Vm<Sim>) {
-        if !vm.host.shows_rate && vm.host.frame_times.is_empty() {
+        if !vm.host.meter.shows_rate && vm.host.meter.table.is_empty() {
             return;
         }
         let Some(font) = vm.font("univers", 14) else {
             return;
         };
         let line = font.height + 4;
-        if vm.host.shows_rate {
+        if vm.host.meter.shows_rate {
             self.rate(vm, &font);
         }
-        let rows = &vm.host.frame_times;
+        let rows = &vm.host.meter.table;
         // The numbers end at the second and third of these.
         let ends = [4, 156, 216];
         let size = [ends[2] + 4, line * rows.len() as i32];

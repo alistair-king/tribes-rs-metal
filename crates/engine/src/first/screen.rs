@@ -14,10 +14,11 @@ mod markup;
 mod paint;
 mod server_info;
 pub(super) mod servers;
-mod settings;
+pub(super) mod settings;
 pub(super) mod shop;
 
 use super::world::{self, World};
+use crate::times::Meter;
 use crate::vm::{Level, Vm};
 use file::{Field, Stored};
 use std::{
@@ -179,6 +180,8 @@ pub struct Screens {
     /// The script's object for the window.
     pub(super) window: Option<u32>,
     pub(super) size: [i32; 2],
+    /// What `size` is on usual pages, and in a match.
+    sizes: [[i32; 2]; 2],
     /// The picture of the pointer, and whether it shows.
     pub(super) cursor: Rc<str>,
     pub shows_cursor: bool,
@@ -207,6 +210,9 @@ pub struct Screens {
     /// Whether the window has the whole screen, and whether it should.
     pub(super) is_full: bool,
     pub(super) wants_full: Option<bool>,
+    /// The size in pixels that the player chose.
+    pub(super) wants_size: Option<[i32; 2]>,
+    pub(super) meter: Meter,
     /// Sounds of buttons, for whoever plays them.
     pub sounds: Vec<&'static str>,
 }
@@ -431,11 +437,25 @@ pub(super) fn resize(world: &mut World, id: u32, rect: Rect) {
     }
 }
 /// The window has another size.
-pub fn set_size(world: &mut World, size: [i32; 2]) {
-    if world.screens.size == size {
+pub fn set_sizes(world: &mut World, sizes: [[i32; 2]; 2]) {
+    if world.screens.sizes == sizes {
         return;
     }
-    world.screens.size = size;
+    world.screens.sizes = sizes;
+    fit(world);
+}
+/// Give the open page and its dialogs the size that belongs to it.
+fn fit(world: &mut World) {
+    let size = match world.screens.sizes[usize::from(shows_world(world))] {
+        [0, 0] => USUAL,
+        size => size,
+    };
+    let old = std::mem::replace(&mut world.screens.size, size);
+    if old != [0; 2] {
+        // The mouse stays where it is in the window.
+        let at = world.screens.pointer;
+        world.screens.pointer = [0, 1].map(|i| at[i] * size[i] / old[i]);
+    }
     for id in world.screens.open.clone() {
         resize(world, id, Rect { at: [0; 2], size });
     }
@@ -477,11 +497,7 @@ pub(super) fn show(vm: &mut Vm<World>, file: &str) -> bool {
     world.screens.open = vec![new];
     (world.screens.over, world.screens.held) = (None, None);
     (world.screens.focus, world.screens.unfolded) = (None, None);
-    let size = match world.screens.size {
-        [0, 0] => USUAL,
-        size => size,
-    };
-    resize(world, new, Rect { at: [0; 2], size });
+    fit(world);
     // Its script may open yet another page.
     if let Some(old) = old.filter(|old| *old != new && is_temporary(vm, *old)) {
         world::delete(vm, old);

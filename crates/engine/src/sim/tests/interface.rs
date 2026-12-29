@@ -535,7 +535,7 @@ fn the_mac_menu_shows_the_frame_rate_and_times() {
             send(&mut play, Kind::Time, code, 0, time + slow);
         }
     }
-    assert_eq!(play.vm.host.frame_times[3][2], "13.5");
+    assert_eq!(play.vm.host.meter.table[3][2], "13.5");
     shoot(&mut Scene::default(), &mut play.vm, 0., "rate-game");
     play.vm.eval_text("Canvas.setContent(LaunchGui);");
     shoot(&mut Scene::default(), &mut play.vm, 0., "rate-menu");

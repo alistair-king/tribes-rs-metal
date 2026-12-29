@@ -7,7 +7,6 @@ use super::{
         scene::{self, Scene},
         Sim,
     },
-    times::{Row, Times},
     vm::Vm,
 };
 use std::collections::HashMap;
@@ -16,11 +15,6 @@ use std::collections::HashMap;
 const LONGEST_FRAME: f64 = 0.25;
 /// One notch of a mouse wheel on Windows.
 const NOTCH: f32 = 120.;
-
-/// How much one picture counts in the average frame rate, and the seconds
-/// between updates that scripts see. Both keep the number readable.
-const FRAME_WEIGHT: f64 = 0.07;
-const RATE_UPDATE: f64 = 0.125;
 
 pub struct Play {
     pub(super) vm: Vm<Sim>,
@@ -33,11 +27,6 @@ pub struct Play {
     held: HashMap<(bool, u32), String>,
     /// The interface took the last key, so its letter goes there too.
     typing: bool,
-    /// Average seconds per picture, and seconds since scripts were told.
-    frame_time: f64,
-    untold: f64,
-    /// Only while they are on screen.
-    times: Option<Times>,
 }
 impl Play {
     pub fn new(vm: Vm<Sim>) -> Self {
@@ -48,9 +37,6 @@ impl Play {
             scale: 1.,
             held: HashMap::new(),
             typing: false,
-            frame_time: 0.,
-            untold: 0.,
-            times: None,
         }
     }
     /// The next picture is for a renderer that has nothing loaded yet.
@@ -69,28 +55,6 @@ impl Play {
         self.vm.call("onExit", &[]);
         self.vm.keep_last_account();
         self.vm.host.successor.take()
-    }
-    /// Keeps `$fps::real` up to date.
-    fn count_frame(&mut self, seconds: f64) {
-        if seconds <= 0. {
-            return;
-        }
-        if self.frame_time == 0. {
-            self.frame_time = seconds;
-        }
-        self.frame_time += (seconds - self.frame_time) * FRAME_WEIGHT;
-        self.untold += seconds;
-        if self.untold >= RATE_UPDATE {
-            self.untold = 0.;
-            let rate = format!("{:.1}", 1. / self.frame_time);
-            self.vm.set_global("fps::real", rate.as_str());
-        }
-    }
-    fn time(&mut self, row: Row, milliseconds: f64) {
-        let times = self.times.as_mut();
-        if let Some(table) = times.and_then(|times| times.add(row, milliseconds)) {
-            self.vm.host.frame_times = table;
-        }
     }
     fn press(&mut self, key: bool, code: u32, name: &str, modifiers: u32) {
         let device = if key { "keyboard" } else { "mouse" };
@@ -174,27 +138,16 @@ impl Game for Play {
             }
             Kind::MusicEnd => self.vm.end_music(),
             Kind::Full => self.vm.set_global("pref::Video::fullScreen", event.down),
-            Kind::Show if event.code == 0 => self.vm.host.shows_rate = event.down != 0,
-            Kind::Show => {
-                self.times = (event.down != 0).then(Times::default);
-                let table = self.times.as_ref().map(|_| Times::empty());
-                self.vm.host.frame_times = table.unwrap_or_default();
-            }
-            Kind::Time => {
-                let row = if event.code == 0 {
-                    Row::Processor
-                } else {
-                    Row::Graphics
-                };
-                self.time(row, event.x.into());
-            }
-            Kind::Wheel => {}
+            Kind::Show | Kind::Time => self.vm.host.meter.event(&event),
+            Kind::Wheel | Kind::Choice => {}
         }
     }
     fn frame(&mut self, seconds: f64, size: [f32; 2]) -> &mut Feed {
         let tick = f64::from(TICK) / 1000.;
-        self.count_frame(seconds);
-        self.time(Row::Picture, seconds * 1000.);
+        if self.vm.host.meter.count(seconds) {
+            let rate = format!("{:.1}", self.vm.host.meter.rate);
+            self.vm.set_global("fps::real", rate);
+        }
         // Scripts slow a recording down or speed it up.
         let game = seconds.min(LONGEST_FRAME) * self.vm.pace();
         self.waiting += game;

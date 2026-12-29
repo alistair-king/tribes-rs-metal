@@ -1,10 +1,16 @@
 //! Where the time of a picture goes, for the menu **Diagnostics**.
+use crate::draw::{Event, Kind};
+
+/// How much one picture counts in the average frame rate, and the seconds
+/// between updates that anyone sees. Both keep the number readable.
+const FRAME_WEIGHT: f64 = 0.07;
+const RATE_UPDATE: f64 = 0.125;
 
 /// What a row is about, in the order of `Row`.
 const ROWS: [&str; 3] = ["Between frames", "Processor", "Graphics chip"];
 
 #[derive(Clone, Copy)]
-pub enum Row {
+enum Row {
     Picture,
     Processor,
     Graphics,
@@ -17,16 +23,16 @@ struct Sum {
 }
 /// Adds up one second at a time, so that a slow picture can be read.
 #[derive(Default)]
-pub struct Times {
+struct Times {
     sums: [Sum; 3],
 }
 impl Times {
     /// The first table, until a second has passed.
-    pub fn empty() -> Vec<[String; 3]> {
+    fn empty() -> Vec<[String; 3]> {
         table(&[Sum::default(); 3])
     }
     /// The result is the table for the last second, when that is over.
-    pub fn add(&mut self, row: Row, milliseconds: f64) -> Option<Vec<[String; 3]>> {
+    fn add(&mut self, row: Row, milliseconds: f64) -> Option<Vec<[String; 3]>> {
         let sum = &mut self.sums[row as usize];
         sum.total += milliseconds;
         sum.count += 1;
@@ -35,6 +41,59 @@ impl Times {
             return None;
         }
         Some(table(&std::mem::take(&mut self.sums)))
+    }
+}
+/// What the menu can put above everything else on screen.
+#[derive(Default)]
+pub struct Meter {
+    pub shows_rate: bool,
+    /// Pictures in a second.
+    pub rate: f64,
+    /// Rows of the table of times. Empty while it is off.
+    pub table: Vec<[String; 3]>,
+    times: Option<Times>,
+    /// Average seconds per picture, and seconds since `rate` changed.
+    frame_time: f64,
+    untold: f64,
+}
+impl Meter {
+    /// Seconds have passed since the last picture. True if `rate` is new.
+    pub fn count(&mut self, seconds: f64) -> bool {
+        self.time(Row::Picture, seconds * 1000.);
+        if seconds <= 0. {
+            return false;
+        }
+        if self.frame_time == 0. {
+            self.frame_time = seconds;
+        }
+        self.frame_time += (seconds - self.frame_time) * FRAME_WEIGHT;
+        self.untold += seconds;
+        let is_new = self.untold >= RATE_UPDATE;
+        if is_new {
+            self.untold = 0.;
+            self.rate = 1. / self.frame_time;
+        }
+        is_new
+    }
+    /// The menu switches something, or a time was measured.
+    pub fn event(&mut self, event: &Event) {
+        match (event.kind, event.code) {
+            (Kind::Show, 0) => self.shows_rate = event.down != 0,
+            (Kind::Show, _) => {
+                self.times = (event.down != 0).then(Times::default);
+                let table = self.times.as_ref().map(|_| Times::empty());
+                self.table = table.unwrap_or_default();
+            }
+            (Kind::Time, 0) => self.time(Row::Processor, event.x.into()),
+            (Kind::Time, _) => self.time(Row::Graphics, event.x.into()),
+            _ => {}
+        }
+    }
+    fn time(&mut self, row: Row, milliseconds: f64) {
+        let times = self.times.as_mut();
+        if let Some(table) = times.and_then(|times| times.add(row, milliseconds)) {
+            self.table = table;
+        }
     }
 }
 fn table(sums: &[Sum; 3]) -> Vec<[String; 3]> {

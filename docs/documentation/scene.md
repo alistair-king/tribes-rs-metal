@@ -40,6 +40,7 @@ The border between the engine and a system. It has no idea what a player is. `dr
 | `Platform` | Gives |
 |---|---|
 | `screen`, `set_mode` | Sizes of the screen, and another size for the window |
+| `set_menu` | A menu of the game in the menu bar. What the player chooses arrives as the event `Choice` |
 | `graphics` | Names of the graphics driver |
 | `local_time` | Date and time as Windows wrote them |
 | `networks` | Addresses that reach everyone near |
@@ -74,6 +75,6 @@ macOS asks for no frames while a window is hidden. A timer in `scene.m` then kee
 | `keys.c` | New RSA keys, made by the Security framework of macOS |
 | `thread.c` | Gives a thread the cores that save power |
 
-`mainMenu` in `scene.m` makes the menu bar. Its switches arrive as the event `Show`. `Sim::shows_rate` and `Sim::frame_times` say what is on, and `Painter::diagnostics` draws it after everything else. `scene.m` reports the milliseconds of each frame as `Time`, without the waiting for the screen or the graphics chip, and `times.rs` makes a table of each second. The scripts have a display of their own, `show("frameCounter()")`, but that is a dialog: while it is open, Return and Escape don't reach the menu below.
+`mainMenu` in `scene.m` makes the menu bar. Its switches arrive as the event `Show`. The `Meter` in `times.rs` counts for both games and knows what is on, and `Painter::diagnostics` draws it after everything else. `scene.m` reports the milliseconds of each frame as `Time`, without the waiting for the screen or the graphics chip, and `times.rs` makes a table of each second. The scripts have a display of their own, `show("frameCounter()")`, but that is a dialog: while it is open, Return and Escape don't reach the menu below.
 
 `build.rs` compiles them into one library and names the Apple frameworks to link.

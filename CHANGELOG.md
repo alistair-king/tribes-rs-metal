@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.29 — 2026-12-29
+
+### Added
+
+- The first Tribes: **Video** in the options lists the real sizes of your screen, not only "640x480". The chosen one also counts for a window, and is used again the next time.
+- The first Tribes: the menu **HUD Size** of the Mac makes the HUD of a match smaller, as more pixels did in the original. Menus stay as large as they are. The settings remember the choice.
+- The first Tribes: **Diagnostics > Show FPS** and **Show Frame Times** work, and scripts can read `$ConsoleWorld::FrameRate` and `$ConsoleWorld::msecsPerFrame`.
+
 ## 0.3.28 — 2026-12-29
 
 ### Fixed

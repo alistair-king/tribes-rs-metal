@@ -52,6 +52,7 @@ use super::boot::TICK;
 use super::hash::Table;
 use super::vm::{number::to_int, Creation, Level, Objects, Vm, MAX_STEPS};
 use crate::clock::Instant;
+use crate::times::Meter;
 use calls::Calls;
 use classes::{Class, Classes, Field};
 use data::{Data, Kind};
@@ -219,10 +220,7 @@ pub struct Sim {
     stops: bool,
     /// A script asked the game to close.
     pub quit: bool,
-    /// The frame rate stands above everything else on screen.
-    pub shows_rate: bool,
-    /// Rows of the table of times. Empty while it is off.
-    pub frame_times: Vec<[String; 3]>,
+    pub meter: Meter,
     /// Options for a server that takes our place after that.
     pub successor: Option<Vec<String>>,
 }
@@ -286,8 +284,7 @@ impl Default for Sim {
             always_scoped: BTreeSet::new(),
             stops: false,
             quit: false,
-            shows_rate: false,
-            frame_times: Vec::new(),
+            meter: Meter::default(),
             successor: None,
         }
     }

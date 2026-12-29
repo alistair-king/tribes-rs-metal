@@ -368,6 +368,10 @@ enum { TwoSided = 128, NoDepth = 256, OnTop = 512, SameDepth = 1024, Screen = 1 
     SceneEvent e = {SceneShow, (uint32_t)item.tag, shows[item.tag], 0, 0, 0};
     game.event(game.context, &e);
 }
+- (void)choose:(NSMenuItem *)item {
+    SceneEvent e = {SceneChoice, (uint32_t)item.tag, 0, 0, 0, 0};
+    game.event(game.context, &e);
+}
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if (item.action == @selector(toggle:))
         item.state = shows[item.tag] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -491,6 +495,26 @@ static GameView *openView(void) {
     for (NSWindow *window in NSApp.windows)
         if ([window.contentView isKindOfClass:GameView.class]) return (GameView *)window.contentView;
     return nil;
+}
+
+// A menu of the game stands before the last one. The items are lines of a text.
+void scene_menu(const char *title, const char *items, int32_t chosen) {
+    GameView *view = openView();
+    NSMenu *bar = NSApp.mainMenu;
+    if (!view || !bar) return;
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@(title)];
+    for (NSString *name in [@(items) componentsSeparatedByString:@"\n"]) {
+        NSInteger i = menu.numberOfItems;
+        NSMenuItem *item = [menu addItemWithTitle:name action:@selector(choose:)
+            keyEquivalent:[NSString stringWithFormat:@"%ld", (long)i + 1]];
+        item.target = view;
+        item.tag = i;
+        item.state = i == chosen ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    // The first menu is that of the program.
+    NSInteger old = [bar indexOfItemWithTitle:menu.title];
+    if (old > 0) [bar removeItemAtIndex:old];
+    [bar insertItemWithTitle:menu.title action:nil keyEquivalent:@"" atIndex:bar.numberOfItems - 1].submenu = menu;
 }
 
 // Give the open window another size in pixels, or the whole screen.

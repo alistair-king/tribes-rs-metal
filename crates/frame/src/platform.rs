@@ -41,6 +41,8 @@ pub enum Kind {
     Time,
     /// The window fills the whole screen (`down`) or no longer does.
     Full,
+    /// The player chose the item `code` of the menu from `Platform::set_menu`.
+    Choice,
 }
 /// What runs in a window.
 pub trait Game {
@@ -66,6 +68,9 @@ pub trait Platform: Sync {
     }
     /// Give the open window another size in pixels, or the whole screen.
     fn set_mode(&self, _size: [i32; 2], _full: bool) {}
+    /// Show a menu of the game in the bar of the system, with a mark at one of
+    /// its items. It takes the place of an earlier one.
+    fn set_menu(&self, _title: &str, _items: &[&str], _chosen: usize) {}
     /// Who made the graphics driver, and its name.
     fn graphics(&self) -> [&'static str; 2] {
         [""; 2]

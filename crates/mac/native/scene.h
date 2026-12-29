@@ -64,7 +64,7 @@ typedef struct {
 // The number of that picture, and its size.
 enum { SceneShades = 0xffffffff, SceneShadeSize = 1024 };
 
-enum { SceneKey, SceneButton, SceneMotion, SceneWheel, SceneText, SceneFocus, SceneMusicEnd, SceneShow, SceneTime, SceneFull };
+enum { SceneKey, SceneButton, SceneMotion, SceneWheel, SceneText, SceneFocus, SceneMusicEnd, SceneShow, SceneTime, SceneFull, SceneChoice };
 // The code of SceneShow, and of SceneTime.
 enum { SceneRate, SceneTimes, SceneShown };
 enum { SceneProcessor, SceneGraphics };

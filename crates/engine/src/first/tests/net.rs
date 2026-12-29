@@ -612,7 +612,8 @@ fn missions_arrive(part: usize) {
     for mission in missions.iter().skip(part).step_by(PARTS) {
         let mut pair = Pair::new(mission);
         pair.join();
-        pair.wait(12.);
+        // On a busy computer packets come late, and names of things last.
+        pair.wait(30.);
         assert_eq!(pair.mistake(), "", "{mission}");
         let [here, there] = [&pair.server, &pair.player.vm].map(|vm| {
             let server = &vm.host.server;

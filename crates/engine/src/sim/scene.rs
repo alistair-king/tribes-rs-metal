@@ -1,16 +1,12 @@
 //! What the local player sees, as a list for the renderer. It is made from the
 //! same objects and files that the simulation uses, whatever they are called.
-use super::{
-    animation::Spines,
-    gui::{display, paint},
-    sound::ears::Ears,
-    storm, Sim,
-};
+use super::{animation::Spines, gui::paint, sound::ears::Ears, storm, Sim};
 use crate::{
     draw::{self, mode, Blend, Draw, Feed, Vertex, View},
     hash::Table,
     matrix::{self, cross, unit, Transform, Vector},
     sight::{Sight, FAR, NEAR},
+    sizes::LEAST,
     vm::{number::to_float, Vm},
 };
 use std::{collections::HashMap, rc::Rc};
@@ -365,7 +361,7 @@ pub fn interface_scale(vm: &Vm<Sim>, [width, height]: [f32; 2]) -> f32 {
         "2" => 1.,
         _ => 0.,
     };
-    let [w, h] = display::LEAST.map(|n| n as f32);
+    let [w, h] = LEAST.map(|n| n as f32);
     let most = (width / w).min(height / h).floor();
     (scale(height) + step).min(most).max(1.)
 }
