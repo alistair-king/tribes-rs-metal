@@ -739,6 +739,9 @@ fn only_agreed_servers_are_joined() {
     let script = format!("connect(\"IP:{address}\");");
     pair.player.vm.eval_text(&script);
     assert!(pair.wait_until(30., |pair| pair.player.vm.host.is_mirror));
+    let said = format!("Asking IP:{address} to let us join.");
+    let mut console = pair.player.vm.console.iter();
+    assert!(console.any(|(_, line)| *line == said));
     let text = std::fs::read_to_string(&log).unwrap();
     for way in ["from", "to"] {
         assert!(text.contains(&format!(" {way} {address} ")), "{way}");

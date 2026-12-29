@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.23 — 2026-12-29
+
+### Added
+
+- The first Tribes: the console says when the program asks a server to let us join. If the server doesn't answer, "Connecting to server" shows for 48 seconds before an error appears.
+
 ## 0.3.22 — 2026-12-29
 
 ### Added

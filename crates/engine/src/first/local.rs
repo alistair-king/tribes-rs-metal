@@ -19,7 +19,7 @@ use crate::{
     draw::{Event, Kind, SHIFT},
     matrix::{self, Transform},
     network::is_near,
-    vm::{number::to_int, Native, Vm},
+    vm::{number::to_int, Level, Native, Vm},
 };
 use std::{
     f32::consts::{PI, TAU},
@@ -254,7 +254,11 @@ fn call(vm: &mut Vm<World>, address: &str) {
         None => Err(format!("{address} is not an address.")),
     };
     match call {
-        Ok(call) => vm.host.net.call = Some(call.into()),
+        Ok(call) => {
+            // A server that doesn't answer is only given up after 48 seconds.
+            vm.print(Level::Info, format!("Asking {address} to let us join."));
+            vm.host.net.call = Some(call.into());
+        }
         Err(e) => {
             vm.set_global("errorString", e);
             let script = "onConnection(Rejected);".into();
