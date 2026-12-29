@@ -55,6 +55,14 @@ impl Mirror {
             _ => (),
         }
     }
+    /// Keep the camera at what it looks at, which has moved.
+    pub(super) fn follow(&self, vm: &mut Vm<World>) {
+        let camera = self.client(&mut vm.host).camera;
+        if let Some(base) = camera.and_then(|id| vm.host.base_mut(id)) {
+            base.wish = Move::default();
+            observer::tick(vm);
+        }
+    }
     pub(super) fn view(&mut self, vm: &mut Vm<World>, record: &Record) {
         let known = record.int("acknowledged").unwrap_or(0) as u32;
         while self.moves.known < known && self.moves.waiting.pop_front().is_some() {

@@ -18,6 +18,7 @@ use crate::{
 };
 use std::{
     collections::{BTreeMap, HashMap},
+    f32::consts::{PI, TAU},
     rc::Rc,
 };
 
@@ -30,8 +31,10 @@ mod own;
 const CLIENTS: u32 = world::MANAGER;
 /// Things that the map shows have numbers after those of the clients.
 const MARKS: usize = 128;
-/// Ticks in which things glide to where they really are.
-const GLIDE: u32 = 2;
+/// Ticks in which things glide to where they really are. The original takes 2.
+/// But other players come in uneven steps, and the difference is mostly gone
+/// with the next message.
+const GLIDE: u32 = 8;
 
 pub(super) struct Mirror {
     recording: Rc<Recording>,
@@ -47,8 +50,8 @@ pub(super) struct Mirror {
     /// All that always is in sight is here.
     is_ready: bool,
     moves: own::Moves,
-    /// How far from their real places things still are, and for how long.
-    glides: HashMap<u32, (Vector, u32)>,
+    /// What is still seen elsewhere than it really is.
+    glides: HashMap<u32, Glide>,
     /// Position and angles along the ways of lifts and doors.
     paths: HashMap<i64, Vec<[Vector; 2]>>,
     /// The names of what the map shows.
@@ -174,7 +177,7 @@ impl Mirror {
     fn go_on(&mut self, vm: &mut Vm<World>) {
         self.glides.retain(|id, _| vm.host.base(*id).is_some());
         for (id, glide) in &self.glides {
-            shift(&mut vm.host, *id, *glide, -1.);
+            glide.shift(&mut vm.host, *id, -1.);
         }
         let own = self.moves.steered(&vm.host);
         for id in vm.host.all(&["Player"]).collect::<Vec<_>>() {
@@ -183,26 +186,34 @@ impl Mirror {
             }
         }
         space::mirror(vm);
-        self.glides.retain(|_, (_, left)| {
-            *left -= 1;
-            *left > 0
+        self.glides.retain(|_, glide| {
+            glide.left -= 1;
+            glide.left > 0
         });
         for (id, glide) in &self.glides {
-            shift(&mut vm.host, *id, *glide, 1.);
+            glide.shift(&mut vm.host, *id, 1.);
         }
+        // Passengers and the camera go along with what is seen.
+        vehicles::carry_all(vm);
+        self.follow(vm);
         self.look(&mut vm.host);
     }
     /// Something is really somewhere else than it was seen at.
-    fn glide(&mut self, world: &mut World, id: u32, seen: Vector) {
-        let glide = (minus(seen, world.place(id).position), GLIDE);
-        shift(world, id, glide, 1.);
+    fn glide(&mut self, world: &mut World, id: u32, seen: Pose) {
+        let Some(now) = pose(world, id) else { return };
+        let glide = Glide {
+            place: minus(seen.0, now.0),
+            turn: std::array::from_fn(|i| (seen.1[i] - now.1[i] + PI).rem_euclid(TAU) - PI),
+            left: GLIDE,
+        };
+        glide.shift(world, id, 1.);
         self.glides.insert(id, glide);
     }
-    /// Where something really is, while it glides there.
-    fn settle(&mut self, world: &mut World, id: u32) -> Vector {
-        let seen = world.place(id).position;
+    /// Where something is seen. It is where it really is after this.
+    fn settle(&mut self, world: &mut World, id: u32) -> Pose {
+        let seen = pose(world, id).unwrap_or_default();
         if let Some(glide) = self.glides.remove(&id) {
-            shift(world, id, glide, -1.);
+            glide.shift(world, id, -1.);
         }
         seen
     }
@@ -226,11 +237,33 @@ impl Mirror {
         client::known(world, self.own)
     }
 }
-/// Move something by a part of the way that it still has to glide.
-fn shift(world: &mut World, id: u32, (way, left): (Vector, u32), sign: f32) {
-    if let Some(base) = world.base_mut(id) {
-        let part = sign * left as f32 / GLIDE as f32;
-        base.position = matrix::add(base.position, way.map(|n| n * part));
+/// The place of something, its angles, and how far up it looks.
+type Pose = (Vector, [f32; 4]);
+fn pose(world: &World, id: u32) -> Option<Pose> {
+    let base = world.base(id)?;
+    let [x, y, z] = base.rotation;
+    let up = base.body.as_ref().map_or(0., |body| body.pitch());
+    Some((base.position, [x, y, z, up]))
+}
+/// The way between where something is seen and where it really is. It gets
+/// shorter with every tick.
+struct Glide {
+    place: Vector,
+    turn: [f32; 4],
+    left: u32,
+}
+impl Glide {
+    fn shift(&self, world: &mut World, id: u32, sign: f32) {
+        let Some(base) = world.base_mut(id) else {
+            return;
+        };
+        let part = sign * self.left as f32 / GLIDE as f32;
+        base.position = matrix::add(base.position, self.place.map(|n| n * part));
+        let [x, y, z, up] = self.turn.map(|n| n * part);
+        base.rotation = matrix::add(base.rotation, [x, y, z]);
+        if let Some(body) = &mut base.body {
+            body.look([z, up]);
+        }
     }
 }
 /// What a player whom someone else steers does in a tick.

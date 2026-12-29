@@ -150,7 +150,7 @@ The layouts are in [`src/first/wire.txt`](../crates/engine/src/first/wire.txt). 
 | The vehicle that they fly | 432 | 4 cm | 57 cm |
 | Other players | 337,207 | 4 cm | 77 cm |
 
-- Other players are only known until the last message, and how long messages travel varies. They are as often ahead as behind.
+- Other players move at the server when their own messages arrive there. So between two messages to us they do one to four ticks, where two would be even. They are as often ahead as behind.
 - The rest for vehicles isn't explained yet. There are few of them, all in the recordings where someone flies.
 - The speed of bullets comes in steps of 1/16 metre per second. Those of turrets, which stand still, have 49.875 and 79.875 where the scripts say 50 and 80.
 - What a player holds is the number of an `ItemData`, not of its image.

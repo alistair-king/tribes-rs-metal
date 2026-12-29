@@ -202,6 +202,12 @@ fn carry(vm: &mut Vm<World>, player: u32) {
     base.rotation = euler(matrix::multiply(at.rotation, own));
     base.velocity = [0.; 3];
 }
+/// Put everyone who rides into their seats.
+pub(super) fn carry_all(vm: &mut Vm<World>) {
+    for id in vm.host.all(&["Player"]).collect::<Vec<_>>() {
+        carry(vm, id);
+    }
+}
 /// The angles around the axes, as `matrix::from_euler` takes them.
 pub(super) fn euler(turned: Rotation) -> Vector {
     let [x, y, z] =

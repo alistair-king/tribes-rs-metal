@@ -394,7 +394,7 @@ If ground or a building is behind the object, the camera comes closer, so that 2
 ## Recordings of the first Tribes
 
 - The program starts from the state in the last message and repeats all moves that the server didn't know yet, as Tribes 2 does.
-- A message about another player is taken one tick further with their last move (`0x6a7050` would add more), and they glide to that place within 64 ms (`0x6a7054`, both used in `0x414077`).
+- A message about another player is taken one tick further with their last move (`$net::predictForwardTime` would add more, 0x6a7050), and they glide to that place in 64 ms (`$net::interpolateTime`, 0x6a7054; both used in `0x414077`). Until they are there, they don't go on by themselves (`0x414c2d`). **We differ here:** ours always go on, and only the difference fades, in 256 ms. That is smoother, and nobody aims in a recording. Our program doesn't read the two settings.
 - Each packet says which page is open and whether the list of scores lies over it (`0x406000`, `0x4dc22c`).
 - The bits for whom the own team sees come as changes: a set bit turns the old one around.
 - A sound with a place comes as a direction and a part of its greatest distance, seen from the listener.

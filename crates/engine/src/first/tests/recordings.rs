@@ -5,8 +5,8 @@ use crate::first::recording::{Block, Link, Recording};
 use crate::network::wire::Value;
 use crate::{
     draw::Game,
-    first::{collision::minus, local, program::Program},
-    matrix,
+    first::{collision::minus, local, observer::View, program::Program},
+    matrix::{self, Vector},
 };
 use std::f32::consts::{PI, TAU};
 
@@ -263,4 +263,44 @@ fn the_view_of_a_recording_turns_smoothly() {
     assert!(turns.iter().any(|turn| turn.abs() > 0.01));
     assert!(most < 1., "{most} degrees from frame to frame");
     let _ = std::fs::remove_dir_all(user);
+}
+/// Someone who watches another player or rides in a vehicle isn't shaken.
+#[test]
+#[ignore = "requires the first game"]
+fn others_in_a_recording_move_smoothly() {
+    for (number, most) in [(7, 0.15), (5, 0.15)] {
+        let (mut program, user) = menu();
+        let mut places = Vec::new();
+        play(&mut program, number, |program| {
+            let world = &program.vm.host;
+            let client = world.local.client();
+            let client = client.and_then(|id| world.server.client_by_id(id));
+            let id = client.and_then(|client| match client.view {
+                View::Orbit { target, .. } if client.camera.is_some() => target,
+                _ => client.owned,
+            });
+            let base = id.and_then(|id| Some((id, world.base(id)?)));
+            let own = client.and_then(|client| client.owned);
+            let base = base.filter(|(id, base)| Some(*id) != own || base.gear.is_mounted());
+            places.push(base.map(|(_, base)| base.position));
+        });
+        let size = |way: Vector| way.iter().map(|n| n * n).sum::<f32>().sqrt();
+        let mut shakes = Vec::new();
+        for three in places.windows(3) {
+            let [Some(a), Some(b), Some(c)] = three else {
+                continue;
+            };
+            let (first, then) = (minus(*b, *a), minus(*c, *b));
+            // Those who stand still can't shake, and cuts are no movement.
+            if size(first) > 0.1 && size(first) < 5. && size(then) < 5. {
+                shakes.push(size(minus(then, first)) / size(first));
+            }
+        }
+        shakes.sort_by(f32::total_cmp);
+        let shake = shakes[shakes.len() * 3 / 4];
+        println!("{number}: {shake} of the speed, {} ticks", shakes.len());
+        assert!(shakes.len() > 500);
+        assert!(shake < most, "{number}: {shake} of the speed");
+        let _ = std::fs::remove_dir_all(user);
+    }
 }

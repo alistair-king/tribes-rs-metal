@@ -109,7 +109,7 @@ The pages are in **`first/screen/`**, with the state in `first/screen.rs`:
 
 `local::turn_smoothly` lets the view turn between two ticks. In a match of your own, the mouse shows at once, so it isn't needed there.
 
-Other players go on with their last move until the next message. If they are elsewhere then, they glide there in two ticks.
+Other players go on with their last move until the next message. If they are elsewhere then, they glide there in eight ticks (`Glide`), with their angles. Passengers and the camera are placed last, so that they go along.
 
 What is missing: the page of the commander doesn't show enemies that only the server's sensors see and that are too far away to be sent as objects. You can't pause or jump.
 

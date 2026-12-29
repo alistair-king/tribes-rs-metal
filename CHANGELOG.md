@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.16 — 2026-12-29
+
+### Fixed
+
+- Recordings of the first Tribes: a player whom you watch, and the vehicle that you ride in, no longer jerk. A player moved twice when a message about them came and was pulled back by the next one. Passengers and the camera didn't follow when a vehicle or player was moved to its right place.
+
 ## 0.3.15 — 2026-12-29
 
 ### Fixed

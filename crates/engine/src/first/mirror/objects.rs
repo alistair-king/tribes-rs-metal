@@ -230,9 +230,6 @@ impl Mirror {
         };
         space::stand(vm, id, &stance);
         if !is_new {
-            if self.is_ready {
-                guess(vm, id);
-            }
             self.glide(&mut vm.host, id, seen);
         }
     }
