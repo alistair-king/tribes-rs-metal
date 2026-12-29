@@ -44,12 +44,24 @@ pub struct Post {
     next: u32,
     /// Those that got lost have one, and come first.
     waiting: VecDeque<(Option<u32>, Record)>,
+    /// Those that only make sense now. Nobody misses them.
+    passing: Vec<Record>,
     /// By the packets that they are in.
     flying: BTreeMap<u32, Vec<(u32, Record)>>,
 }
 impl Post {
     pub fn push(&mut self, event: Record) {
         self.waiting.push_back((None, event));
+    }
+    /// Something that may get lost.
+    pub fn mention(&mut self, event: Record) {
+        self.passing.push(event);
+    }
+    /// Something of a class still didn't arrive.
+    pub fn has(&self, class: &str) -> bool {
+        let flying = self.flying.values().flatten().map(|event| &event.1);
+        let mut all = flying.chain(self.waiting.iter().map(|event| &event.1));
+        all.any(|event| event.class == class)
     }
     /// Write events until the packet has so many bits. Returns those that are
     /// in it, and an error for one that can't be written.
@@ -87,7 +99,21 @@ impl Post {
             self.next = self.next.max(full + 1);
             done.push((full, event));
         }
-        if done.is_empty() {
+        let mut count = done.len();
+        for event in std::mem::take(&mut self.passing) {
+            let place = bits.pos;
+            if place > most {
+                break;
+            }
+            match packet::write_event(bits, known, &mut last, None, &event) {
+                Ok(()) => count += 1,
+                Err(e) => {
+                    bits.back_to(place);
+                    result = Err(e);
+                }
+            }
+        }
+        if count == 0 {
             bits.back_to(start);
         }
         bits.flag(false);
@@ -110,6 +136,10 @@ impl Post {
             let order = |event: &(Option<u32>, Record)| event.0.unwrap_or(u32::MAX);
             self.waiting.make_contiguous().sort_by_key(order);
         }
+    }
+    /// Nothing waits for a packet.
+    pub fn is_sent(&self) -> bool {
+        self.waiting.is_empty()
     }
     /// All of them arrived.
     pub fn is_empty(&self) -> bool {

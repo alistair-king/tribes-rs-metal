@@ -215,7 +215,7 @@ LaserProjectile : Projectile
 TargetLaser : Projectile
   ?{ @projectile position[3]:w end[3]:w client:i10 team:i3 hit:b | position[3]:w end[3]:w hit:b }
 Lightning : Projectile
-  ?{ @projectile ?{ target:i10 offset[3]:w } | ?{ ?{ target:i10 offset[3]:w } } }
+  ?{ @projectile ?{ target:i10 offset[3]:w } | ?{ reaches?{ target:i10 offset[3]:w } } }
 RepairEffect : Lightning
 
 # ---- What is sent about the object that the player steers ----

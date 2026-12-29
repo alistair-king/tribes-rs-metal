@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     first::{
         client::Person,
-        command::{Order, COMMAND},
+        command::{self, Order, COMMAND},
         sounds::{self, Part, Place},
     },
     network::wire::{Record, Value},
@@ -15,8 +15,8 @@ const TYPES: f32 = 31.;
 const LAST_TYPE: i64 = 30;
 /// The number of a type that has no blocks.
 const NONE: i64 = 255;
-/// Orders: a new one, and one that was accepted.
-const ACCEPTED: i64 = 1;
+/// The answer to an order. A new one has 1.
+const ACCEPTED: i64 = 2;
 
 impl Mirror {
     pub(super) fn event(&mut self, vm: &mut Vm<World>, record: &Record) {
@@ -58,7 +58,15 @@ impl Mirror {
             "PlayerTeamChangeEvent" => {
                 let id = client("client");
                 let team = number("team") as i32;
-                client::known(world, id).team = team;
+                let old = std::mem::replace(&mut client::known(world, id).team, team);
+                if id == self.own {
+                    // Its lines came without the number of a team.
+                    let lines = world.server.objectives.remove(&old);
+                    world
+                        .server
+                        .objectives
+                        .extend(lines.map(|lines| (team, lines)));
+                }
                 self.dress(world, id);
                 let args = [id, team as u32].map(|n| Rc::from((n as i32).to_string()));
                 vm.call("onClientChangeTeam", &args);
@@ -211,8 +219,8 @@ impl Mirror {
                 icon: number("icon").unwrap_or(0) as i32,
                 by: by as u32 % CLIENTS + CLIENTS,
                 point: [x as i32, y as i32],
-                target: None,
-                is_accepted: status != 0,
+                target: number("waypoint").and_then(|n| command::target(world, n as i32)),
+                is_accepted: status == ACCEPTED,
             }),
             _ => None,
         };

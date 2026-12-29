@@ -262,6 +262,14 @@ fn enter(vm: &mut Vm<World>, id: u32, slot: usize, phase: Phase) {
         _ => (),
     }
 }
+/// Whether what is mounted could fire.
+pub(super) fn is_loaded(world: &World, id: u32, slot: usize) -> bool {
+    let mounted = world
+        .base(id)
+        .and_then(|base| base.gear.mounted[slot].as_ref());
+    let image = mounted.and_then(|mounted| Image::of(world, mounted.item));
+    image.is_some_and(|image| has_ammo(world, id, slot, &image))
+}
 fn has_ammo(world: &World, id: u32, slot: usize, image: &Image) -> bool {
     let Some(base) = world.base(id) else {
         return false;

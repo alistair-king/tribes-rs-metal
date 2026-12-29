@@ -2,19 +2,28 @@
 //! `docs/original-executable.md`.
 use super::{player::TICK, world::World};
 use crate::{
+    matrix::Vector,
     network::packet::Rate,
     vm::{number::to_int, Vm},
 };
 use packet::Rates;
-use std::{collections::BTreeMap, net::Ipv4Addr};
+use std::{
+    collections::{BTreeMap, HashMap},
+    net::Ipv4Addr,
+    rc::Rc,
+};
 
 pub(super) mod call;
+pub(super) mod data;
+pub(super) mod facts;
 pub(super) mod host;
 pub mod letter;
 pub mod line;
 pub mod link;
+mod news;
 pub mod packet;
-mod port;
+pub(super) mod port;
+mod seen;
 pub(super) use port::parse;
 
 const TICK_MS: u32 = (TICK * 1000.) as u32;
@@ -30,13 +39,42 @@ pub(super) struct Net {
     pub host: Option<host::Host>,
     /// What to say to clients who have to go.
     pub farewells: BTreeMap<u32, String>,
+    /// Where shots exploded that end in this tick, and where that faces.
+    pub hits: HashMap<u32, [Vector; 2]>,
+    pub heard: Vec<Heard>,
     /// This player wants to join another server.
     pub call: Option<Box<call::Call>>,
 }
+/// How long others can still hear of something that is gone, in seconds. Word
+/// of it may get lost more than once.
+const REMAINS: f64 = 2.;
+
 impl Net {
+    /// Something from a weapon explodes.
+    pub fn hit(&mut self, id: u32, at: Vector, facing: Vector) {
+        if self.host.is_some() {
+            self.hits.insert(id, [at, facing]);
+        }
+    }
+    /// Something is to be heard by players elsewhere.
+    pub fn hear(&mut self, heard: Heard) {
+        if self.host.is_some() {
+            self.heard.push(heard);
+        }
+    }
     pub fn pass_time(&mut self) {
         self.time += TICK_MS;
     }
+}
+/// A sound that a script plays, by its data block, or the line of a voice.
+pub(super) enum Heard {
+    At(u32, Vector),
+    With {
+        object: u32,
+        slot: u32,
+        sound: Option<u32>,
+    },
+    Voice(u32, Rc<str>),
 }
 impl Default for Net {
     fn default() -> Self {
@@ -47,6 +85,8 @@ impl Default for Net {
             time: 1,
             host: None,
             farewells: BTreeMap::new(),
+            hits: HashMap::new(),
+            heard: Vec::new(),
             call: None,
         }
     }

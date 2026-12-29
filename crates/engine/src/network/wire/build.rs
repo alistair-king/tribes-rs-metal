@@ -134,6 +134,10 @@ impl Building<'_> {
     fn has(&self, steps: &[Step]) -> bool {
         let first = steps.iter().find_map(|step| match step {
             Step::Field(field) => Some(self.ask(field.name, field.kind, true).is_some()),
+            Step::Named(name, _) if self.protocol == FIRST => {
+                Some(self.ask(name, 'b', true).is_some())
+            }
+            Step::Code(name) if self.protocol == FIRST => self.has_first(name),
             _ => None,
         });
         first.unwrap_or_else(|| {
@@ -185,6 +189,9 @@ impl Building<'_> {
                     // Where both would do, the first is for new objects.
                     if self.has(yes) && (self.new || !self.has(no)) {
                         self.group(yes);
+                    } else if self.protocol == FIRST {
+                        // Without the first, the second always comes.
+                        self.steps(no);
                     } else if self.has(no) {
                         self.group(no);
                     }
@@ -225,9 +232,52 @@ impl Building<'_> {
                         self.push("wheel", wheel);
                     }
                 }
+                Step::Code(name) if self.protocol == FIRST => self.first(name),
                 Step::New(..) | Step::While(_) | Step::Unless(..) | Step::Code(_) => {}
             }
         }
+    }
+    /// Whether a special part of the first Tribes has anything to say. None if
+    /// what follows decides.
+    fn has_first(&self, name: &'static str) -> Option<bool> {
+        match name {
+            "slot" => None,
+            "datablock" | "explosion" => Some(self.ask(name, 'i', true).is_some()),
+            "muzzle" | "lights" => Some(false),
+            _ => {
+                let steps = &table(FIRST).layouts.get(name)?.steps;
+                Some(self.has(steps))
+            }
+        }
+    }
+    fn first(&mut self, name: &'static str) {
+        match name {
+            "datablock" | "explosion" => {
+                let number = self.ask(name, 'i', false);
+                self.push(name, number.unwrap_or(Value::Number(0.)));
+            }
+            "muzzle" => {
+                for _ in 0..3 {
+                    if let Some(word) = self.ask("position", 'w', true) {
+                        self.push("position", word);
+                    }
+                }
+            }
+            "explode" => {
+                let class = layout_of(FIRST, "explode.", self.built.class);
+                if let Some(class) = class {
+                    self.inner(class);
+                }
+            }
+            _ if table(FIRST).layouts.contains_key(name) => self.inner(name),
+            _ => {}
+        }
+    }
+    /// A layout inside of another one.
+    fn inner(&mut self, class: &'static str) {
+        let own = self.layout;
+        self.layout(class);
+        self.layout = own;
     }
     fn field(&mut self, field: &Field) {
         let value = self.ask(field.name, field.kind, field.optional);
@@ -239,7 +289,7 @@ impl Building<'_> {
             'S' => Value::Text(String::new()),
             'w' => Value::Word(0),
             'c' => Value::Color([0; 4]),
-            'n' | 'P' | 'Q' | 'O' => Value::Place([0.; 3]),
+            'n' | 'P' | 'Q' | 'O' | 'x' | 'v' | 'r' => Value::Place([0.; 3]),
             'T' => Value::Pose([0.; 7]),
             _ => Value::Number(0.),
         });

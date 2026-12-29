@@ -507,9 +507,17 @@ pub(super) fn hold(world: &mut World, client: u32, waits: bool) {
         }
     }
 }
+/// The server is ready to show its objects to a player elsewhere.
+pub(super) fn takes_objects(world: &mut World, id: u32) -> bool {
+    let client = world.server.client_mut(id);
+    client.is_some_and(|client| std::mem::take(&mut client.wants_objects))
+}
 /// Programs of players on this computer see all objects at once.
 pub(super) fn show_objects(vm: &mut Vm<World>) {
+    let host = vm.host.net.host.as_ref();
     let clients = vm.host.server.clients.iter_mut();
+    // Those elsewhere say it themselves once they have got all.
+    let clients = clients.filter(|client| host.is_none_or(|host| !host.has(client.id)));
     let ready = clients.filter_map(|client| {
         let wants = std::mem::take(&mut client.wants_objects);
         wants.then_some(client.id)

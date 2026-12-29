@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.18 — 2026-12-29
+
+### Added
+
+- The first Tribes, step 9, part 3: a player from another program gets the whole match: data blocks, people, teams, scores, objectives, orders, messages and sounds, and everything on the mission that is near enough to be seen. A test joins a server on all 46 missions and compares both worlds. Another one fires ten weapons next to a player elsewhere, with and without lost packets, and goes on to the next mission.
+- Recordings of the first Tribes: stations, turrets and vehicles explode when they are destroyed. Turrets, sensors and vehicles are on the commander's map if the player can also see them.
+
+### Fixed
+
+- Recordings of the first Tribes: lifts and doors that never moved were at the wrong place, orders that a player hadn't accepted yet looked accepted, and on many missions tiny numbers for the haze were read as huge ones.
+- The first Tribes: after a recording or a match on another server, some pages of the menu could be missing, as the files that both used were gone.
+
 ## 0.3.17 — 2026-12-29
 
 ### Added

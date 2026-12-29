@@ -11,7 +11,7 @@ use crate::{
 };
 use std::f32::consts::{PI, TAU};
 
-fn recordings() -> Vec<(usize, Recording)> {
+pub(super) fn recordings() -> Vec<(usize, Recording)> {
     let folder = installed().join("Recordings");
     let mut files: Vec<_> = std::fs::read_dir(folder)
         .unwrap()

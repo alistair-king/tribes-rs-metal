@@ -74,7 +74,7 @@ Readers return the types that drawing and collision already use. Code of the two
 - [ ] 9. **Playing with others.** First only between our own programs on this Mac. Approved on 29 December 2026. Servers of other people are not contacted: that needs the permission of their owner and a new approval. The messages are those of the original, as far as its program and the recordings show them. In five parts:
   - [x] 1. **Writing messages.** The other half of the reader from step 8. *Check:* all messages of the 15 recordings are written again, and read back the same.
   - [x] 2. **The connection.** Joining, numbers and confirmations, lost and doubled packets, silence, leaving. *Check:* two ends talk over a line that loses, doubles and mixes up packets, and nothing important is missing. A wrong version, a wrong password and a full server are refused.
-  - [ ] 3. **What the server tells each player.** Datablocks, players, scores and objects. *Check:* on every mission, what arrives is what the server has.
+  - [x] 3. **What the server tells each player.** Datablocks, players, scores and objects. *Check:* on every mission, what arrives is what the server has.
   - [ ] 4. **Playing.** Moves go to the server; the own player goes on at once and is corrected. *Check:* a second program joins from the original menu, walks, shoots, takes a flag, sees the next mission, and leaves.
   - [ ] 5. **Servers.** A server without a window, and finding servers on the local network. *Check:* start one from the command line, find it in the original list and join it.
 
@@ -104,6 +104,8 @@ Each step ends with all tests, for both games, and a commit. Step 3 is the first
 - **Not compared with the original yet.** Joining goes by our reading of the program and by its scripts. Nobody ran the original server next to ours.
 - **Writing messages.** All 39,065 packets of the recordings are written again and read back the same, 88 % of them bit for bit. In the others, only bits without a meaning differ, such as an empty list that could also be left out.
 - **The connection.** With 0, 10 and 40 % of the packets lost, both ends agree on which ones arrived. Two programs on this Mac join, get refused, leave, and throw each other out over real sockets.
+- **What the server tells each player.** On all 46 missions, the program that joins ends up with the same data blocks, people, scores, scenery and objects as the server. Of 388 data blocks in a recording, ours are the same up to rounding, except for eleven fields: some differ between versions, and some the original never sets. With one of six packets lost, every explosion in the test still arrives. With one of three lost, joining can fail and some explosions are missing.
+- **Guessed so far.** What the original sends for a place on the commander's map has two numbers whose meaning we don't know. We send the values that are most common in the recordings.
 - **Left out so far.** Lamps that a mission adds (`SimLight`), snow and rain, stars, the lens flare, flying debris, shadows, marks of bullets, and the shield around a player that is hit.
 
 ## Risks

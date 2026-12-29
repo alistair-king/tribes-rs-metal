@@ -3,6 +3,7 @@
 //! `docs/original-executable.md`.
 use super::{
     functions::{number, text_of},
+    net::Heard,
     player::TICK,
     world::World,
 };
@@ -111,7 +112,11 @@ type Row = (&'static str, usize, usize, Native<World>);
 pub(super) const TABLE: &[Row] = &[
     ("playSound", 2, 2, |vm, a| {
         let data = vm.host.find_data(&a[0]);
-        play(vm, data, Place::At(matrix::numbers(&a[1])));
+        let at = matrix::numbers(&a[1]);
+        if let Some(sound) = data {
+            vm.host.net.hear(Heard::At(sound, at));
+        }
+        play(vm, data, Place::At(at));
         text_of(data.is_some())
     }),
     ("playVoice", 2, 2, |vm, a| {
@@ -120,6 +125,7 @@ pub(super) const TABLE: &[Row] = &[
         if let Some((id, body)) = id.zip(body) {
             let line: String = a[1].chars().take(LINE).collect();
             let place = Place::At(vm.host.place(body).position);
+            vm.host.net.hear(Heard::Voice(id, line.as_str().into()));
             speak(vm, id, &line, place);
         }
         text_of(id.is_some())
@@ -132,7 +138,13 @@ pub(super) const BASE: &[Row] = &[("playSound", 3, 3, |vm, a| {
     let id = vm.host.object(&a[0]);
     let data = vm.host.find_data(&a[1]);
     if let Some(id) = id {
-        start(vm, id, Part::Slot(to_int(&a[2])), data);
+        let slot = to_int(&a[2]);
+        vm.host.net.hear(Heard::With {
+            object: id,
+            slot,
+            sound: data,
+        });
+        start(vm, id, Part::Slot(slot), data);
     }
     text_of(id.is_some() && data.is_some())
 })];

@@ -3,19 +3,22 @@ use super::{
     letter::{self, Letter},
     line::{Line, News, Silence},
     link::{self, Order, Post},
+    news,
     packet::{self, Request, Wish},
     port::{self, Port},
-    Pace,
+    seen::{Now, Seen},
+    Heard, Pace, REMAINS, TICK_MS,
 };
 use crate::{
     first::{
         client::{self, Person},
         player::Move,
+        turrets,
         world::{World, MANAGER},
     },
     network::{
         bits::Writer,
-        wire::{Known, FIRST},
+        wire::{self, Known, FIRST},
     },
     vm::{number::to_int, Level, Vm},
 };
@@ -30,6 +33,8 @@ const USUAL_PLAYERS: i32 = 32;
 const MOST_PLAYERS: i32 = 127;
 /// So many moves may wait. If there are more, two take place at once.
 const MOST_WAITING: usize = 6;
+/// Packets for one player in a tick while a mission is on its way.
+const BURST: usize = 4;
 
 pub struct Host {
     port: Port,
@@ -44,6 +49,10 @@ struct Guest {
     /// need it.
     known: [Known; 2],
     pace: Pace,
+    news: news::News,
+    seen: Seen,
+    /// The mission that the player knows.
+    missions: u32,
     wishes: VecDeque<Wish>,
     /// How many moves came, and how many of them took place.
     came: u32,
@@ -64,6 +73,9 @@ impl Guest {
             post: Post::default(),
             known,
             pace: Pace::new(vm),
+            news: news::News::default(),
+            seen: Seen::default(),
+            missions: vm.host.server.missions,
             wishes: VecDeque::new(),
             came: 0,
             done: 0,
@@ -122,6 +134,9 @@ pub(in crate::first) fn speak(vm: &mut Vm<World>) {
         return;
     };
     let now = vm.host.net.time;
+    let heard = std::mem::take(&mut vm.host.net.heard);
+    vm.host.net.hits.clear();
+    vm.host.clear_remains(REMAINS);
     host.guests.retain(|address, guest| {
         if vm.host.server.client_by_id(guest.client).is_none() {
             let reason = vm.host.net.farewells.remove(&guest.client);
@@ -129,11 +144,34 @@ pub(in crate::first) fn speak(vm: &mut Vm<World>) {
             host.port.send(*address, &guest.line.leave(&reason, now));
             return false;
         }
-        if let Some(packet) = guest.speak(vm, now) {
-            host.port.send(*address, &packet);
-        }
+        guest.prepare(vm, &heard);
         true
     });
+    let turrets: Vec<_> = vm.host.all(&["Turret"]).collect();
+    let limits = turrets.into_iter().filter(|_| !host.guests.is_empty());
+    let limits = limits.map(|id| (id, turrets::limits(vm, id))).collect();
+    let world = &vm.host;
+    let state = Now {
+        world,
+        limits,
+        tick: now / TICK_MS,
+    };
+    let mut mistakes = Vec::new();
+    for (address, guest) in &mut host.guests {
+        let count = if guest.seen.is_loading() { BURST } else { 1 };
+        for i in 0..count {
+            let Some(packet) = guest.speak(&state, now, i > 0, &mut mistakes) else {
+                break;
+            };
+            host.port.send(*address, &packet);
+        }
+    }
+    for mistake in mistakes {
+        vm.print(
+            Level::Warning,
+            format!("A message can't be sent: {mistake}"),
+        );
+    }
     vm.host.net.host = Some(host);
 }
 /// The server is over.
@@ -149,9 +187,20 @@ pub(in crate::first) fn close(world: &mut World) {
 }
 
 impl Host {
+    /// A client is a player elsewhere.
+    pub fn has(&self, client: u32) -> bool {
+        self.guests.values().any(|guest| guest.client == client)
+    }
     #[cfg(test)]
     pub fn address(&self) -> Option<SocketAddr> {
         self.port.address()
+    }
+    /// The objects that a client knows, with their numbers.
+    #[cfg(test)]
+    pub fn known(&self, client: u32) -> Vec<(u32, u32)> {
+        let mut guests = self.guests.values();
+        let guest = guests.find(|guest| guest.client == client);
+        guest.map_or(Vec::new(), |guest| guest.seen.known().collect())
     }
     fn take(&mut self, vm: &mut Vm<World>, from: SocketAddr, bytes: &[u8], now: u32) {
         let is_new = |guest: &Guest| guest.line.is_replaced_by(bytes);
@@ -242,6 +291,7 @@ impl Guest {
     fn settle(&mut self, packet: u32, arrived: bool) {
         self.post.settle(packet, arrived);
         self.pace.settle(packet, arrived);
+        self.seen.settle(packet, arrived);
     }
     /// False if it makes no sense.
     fn read(&mut self, vm: &mut Vm<World>, bytes: &[u8]) -> bool {
@@ -304,27 +354,66 @@ impl Guest {
         }
         client::hold(&mut vm.host, self.client, waits);
     }
-    fn speak(&mut self, vm: &mut Vm<World>, now: u32) -> Option<Vec<u8>> {
-        let client = vm.host.server.client_mut(self.client)?;
-        for call in std::mem::take(&mut client.calls) {
-            self.post.push(link::remote(&call[0], &call[1..]));
+    /// Post what is new, before the packets are written.
+    fn prepare(&mut self, vm: &mut Vm<World>, heard: &[Heard]) {
+        if std::mem::replace(&mut self.missions, vm.host.server.missions) != vm.host.server.missions
+        {
+            self.seen.end();
         }
-        if !self.line.is_open() || self.line.is_full() || !self.pace.is_due(now) {
+        self.news.tell(vm, self.client, &mut self.post);
+        if client::takes_objects(&mut vm.host, self.client) {
+            news::paths(&vm.host, &mut self.post);
+            self.seen.start();
+        }
+        let steered = vm.host.server.client_by_id(self.client);
+        let steered = steered.and_then(|client| client.control);
+        let at = steered.map_or([0.; 3], |id| vm.host.place(id).position);
+        for heard in heard {
+            let number = |id| self.seen.number(id);
+            if let Some(event) = news::heard(&vm.host, heard, at, number) {
+                self.post.mention(event);
+            }
+        }
+    }
+    /// The next packet, if one is due. In a hurry, only if there is something
+    /// to say.
+    fn speak(
+        &mut self,
+        state: &Now<'_>,
+        now: u32,
+        hurries: bool,
+        mistakes: &mut Vec<String>,
+    ) -> Option<Vec<u8>> {
+        let is_due = |own: &mut Self| own.pace.is_due(now);
+        let waits = self.seen.is_loading() && !self.post.is_sent();
+        if !self.line.is_open() || self.line.is_full() || !(waits || !hurries && is_due(self)) {
             return None;
         }
+        let client = state.world.server.client_by_id(self.client)?;
         let bits = &mut Writer::default();
         let (rates, tells) = self.pace.put();
         packet::write_rates(bits, &rates);
         let most = self.pace.rate.size as usize * 8;
-        let (events, result) = self.post.fill(bits, &mut self.known[1], most);
-        if let Err(e) = result {
-            vm.print(Level::Warning, format!("A message can't be sent: {e}"));
+        let known = &mut self.known[1];
+        let (events, result) = self.post.fill(bits, known, most);
+        mistakes.extend(result.err());
+
+        let view = self.seen.view(state, client, self.done);
+        let start = bits.pos;
+        bits.flag(true);
+        if let Err(e) = wire::write(bits, known, &view, false) {
+            bits.back_to(start);
+            bits.flag(false);
+            mistakes.push(e);
         }
-        bits.flag(false);
-        bits.flag(false);
+        // The lifts come as soon as the scenery is complete.
+        let has_paths = !self.post.has("PathEvent");
+        let result = (self.seen).write(state, client, bits, known, most, has_paths);
+        mistakes.extend(result.err());
         let (packet, bytes) = self.line.send(&bits.bytes, now)?;
         self.post.sent(packet, events);
         self.pace.sent(packet, tells);
+        self.seen.sent(packet);
         Some(bytes)
     }
 }

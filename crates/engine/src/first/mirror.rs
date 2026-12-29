@@ -5,9 +5,10 @@
 use super::{
     client,
     collision::minus,
-    local,
+    command, local,
     net::{
         call::{Call, Said},
+        data,
         link::{Link, Packet},
         packet,
     },
@@ -27,7 +28,6 @@ use std::{
     rc::Rc,
 };
 
-mod data;
 mod events;
 mod objects;
 mod own;
@@ -68,6 +68,8 @@ pub(super) struct Mirror {
     names: HashMap<usize, Rc<str>>,
     /// What the own team sees, one bit for each client or mark.
     seen: [u32; 8],
+    /// The same while the map is open. Then the server says where they are.
+    mapped: Option<[u32; 8]>,
     /// How many of each item the own player has.
     counts: BTreeMap<u32, i32>,
 }
@@ -122,6 +124,7 @@ fn begin(vm: &mut Vm<World>, source: Source, own: u32) {
         paths: HashMap::new(),
         names: HashMap::new(),
         seen: [0; 8],
+        mapped: None,
         counts: BTreeMap::new(),
     }));
     local::watch(vm, own);
@@ -208,6 +211,11 @@ impl Mirror {
         }
         None
     }
+    /// The object with a number in messages.
+    #[cfg(test)]
+    pub fn object(&self, number: u32) -> Option<u32> {
+        self.ids.get(&number).copied()
+    }
     pub fn leave(&mut self, world: &World) {
         if let Source::Server(call) = &mut self.source {
             call.leave(world.net.time);
@@ -286,6 +294,7 @@ impl Mirror {
         vehicles::carry_all(vm);
         self.follow(vm);
         self.look(&mut vm.host);
+        command::follow_targets(&mut vm.host);
     }
     /// Something is really somewhere else than it was seen at.
     fn glide(&mut self, world: &mut World, id: u32, seen: Pose) {
@@ -315,7 +324,12 @@ impl Mirror {
         let marks = world.server.marks.iter().enumerate();
         let marks = marks.filter_map(|(place, id)| Some((MARKS + place, (*id)?)));
         for (place, id) in bodies.chain(marks).collect::<Vec<_>>() {
-            let word = self.seen.get(place / 32).copied().unwrap_or(0);
+            let word = self
+                .mapped
+                .unwrap_or(self.seen)
+                .get(place / 32)
+                .copied()
+                .unwrap_or(0);
             if let Some(base) = world.base_mut(id) {
                 let is_seen = word >> (place % 32) & 1 != 0;
                 base.seen_by = if is_seen { bit } else { 0 };

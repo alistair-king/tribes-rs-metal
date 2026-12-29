@@ -81,6 +81,19 @@ pub(super) struct Told {
     pub rests: Option<bool>,
     pub shots: Option<u32>,
 }
+/// The other side of `tell`.
+pub(super) fn say(world: &World, data: u32, flight: &Flight) -> Told {
+    let [least, most] = ["minSpeed", "maxSpeed"].map(|field| world.number(data, field));
+    let part = |speed: f32| Some((speed - least) / (most - least).max(f32::MIN_POSITIVE));
+    Told {
+        speed: part(flight.speed),
+        wanted: part(flight.wanted),
+        side: Some(flight.side),
+        up: Some(flight.up),
+        rests: Some(flight.rests),
+        shots: Some(flight.shots as u32),
+    }
+}
 pub(super) fn tell(vm: &mut Vm<World>, id: u32, told: &Told) {
     let Some(data) = vm.host.data(id) else { return };
     let [least, most] = ["minSpeed", "maxSpeed"].map(|field| vm.host.number(data, field));

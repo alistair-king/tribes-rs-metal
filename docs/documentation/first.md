@@ -102,7 +102,7 @@ The pages are in **`first/screen/`**, with the state in `first/screen.rs`:
 
 **`first/mirror.rs`** plays them. `playDemo` starts a `Mirror`: a match whose rules run on another server, so nothing is decided here (`World::is_mirror`). `advance` takes all blocks up to the present time and then lets everything go on for one tick, as it probably will.
 
-- **`mirror/data.rs`** turns the datablocks of the server back into fields as scripts write them. Nobody sends their names, so they are called by class and number, such as `ItemData 21`.
+- **`net/data.rs`** turns the datablocks of the server back into fields as scripts write them. Nobody sends their names, so they are called by class and number, such as `ItemData 21`.
 - **`mirror/objects.rs`** makes, changes and removes the objects of the world. `Told` in `moving.rs`, `turrets.rs` and `vehicles.rs` is what a message says about a lift, a turret or a vehicle.
 - **`mirror/events.rs`** handles what is said once: names, teams, scores, chat, orders, sounds, and calls of the scripts.
 - **`mirror/own.rs`** is about the player who recorded. The server says where they were some moves ago. `view` starts from there and repeats the moves since then with `space::guess` or `vehicles::guess`.
@@ -123,6 +123,11 @@ A server of the first game waits for others when its scripts make a `FearCSDeleg
 - **`first/net/link.rs`**: events. `Order` puts those that arrive into the right order. `Post` keeps those that leave until they arrived, and `fill` writes as many as fit into a packet.
 - **`first/net/port.rs`**: `Port` is the socket.
 - **`first/net/host.rs`**: `Host` has a `Guest` for each player elsewhere. `listen` runs before each tick: it lets players in and does what they want, one move for each tick. `speak` runs after it.
+- **`first/net/seen.rs`**: `Seen` is what one player knows of the objects, and what they see, steer and carry. `write` puts what differs into a packet, the most urgent first. `settle` hears whether it arrived; if not, that part is unknown again. A mission begins with `start`: first everything that is always in sight, then the rest.
+- **`first/net/facts.rs`**: `Teller` answers what a layout of `wire.txt` asks about an object. `mirror/objects.rs` and `mirror/own.rs` read the same values. `stamp` is for what players can follow by themselves, such as a grenade in flight, so that it isn't sent all the time.
+- **`first/net/news.rs`**: `News` posts events when something changed: teams, people, scores, orders, objectives, names, messages. Data blocks come once. `paths` are the ways of lifts, `heard` the sounds of scripts.
+- **`first/net/data.rs`**: data blocks as messages (`record`) and back (`fields`).
+- Shots that ended, and vehicles and mines that blew up, stay in `World::remains` for two seconds, so that players elsewhere still hear how they ended.
 - **`first/net/call.rs`**: `Call` is the way to a server. A `Mirror` takes its messages from there, or from a recording. Moves are sent again until the server knows them.
 - `Pace` in **`first/net.rs`** decides when to send and how much. Both sides agree on it.
 - **`network/wire/write.rs`** and **`write/first.rs`** write single messages, the exact opposite of `wire.rs` and `wire/first.rs`.

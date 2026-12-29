@@ -59,6 +59,10 @@ pub(super) struct Shot {
     now: f64,
     /// Where and when it leaves the next smoke behind.
     smoke: (Vector, f64),
+    /// How often it changed its way.
+    pub turns: u32,
+    /// Where it exploded, and where that faces.
+    pub end: Option<[Vector; 2]>,
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
@@ -191,6 +195,8 @@ pub(super) fn fire(
         start: now,
         now,
         smoke: (at.position, now),
+        turns: 0,
+        end: None,
     };
     let id = vm.host.put_shot(class, data, shot);
     let base = vm.host.base_mut(id).unwrap();
@@ -241,6 +247,8 @@ pub(super) fn put(
         start: now,
         now,
         smoke: (at.position, now),
+        turns: 0,
+        end: None,
     };
     let id = vm.host.put_shot(class, data, shot);
     let base = vm.host.base_mut(id).unwrap();
@@ -300,6 +308,22 @@ pub(super) fn release(vm: &mut Vm<World>, id: u32) {
     }
     vm.host.remove_shot(id);
 }
+/// The beam of a laser, which is over at once.
+pub(super) fn flash(by: u32, [from, to]: [Vector; 2], now: f64) -> Shot {
+    Shot {
+        kind: Kind::Pointer,
+        by,
+        at: Transform {
+            position: from,
+            rotation: matrix::IDENTITY,
+        },
+        start: now,
+        now,
+        smoke: (from, now),
+        turns: 0,
+        end: Some([to, UP]),
+    }
+}
 fn tell(vm: &mut Vm<World>, data: u32, name: &str, args: &[Rc<str>]) {
     let place = vm.host.name(data);
     if vm.has_in(&place, name) {
@@ -325,6 +349,7 @@ fn laser(
     let part = hit.as_ref().map_or(1., |hit| hit.part);
     let way = minus(to, from).map(|n| n * part);
     let ends = [from, matrix::add(from, way)];
+    vm.host.put_flash(data, by, ends, hit.is_some());
     effects::beam(&mut vm.host, data, by, ends, hit.is_some());
     sounds::play_field(vm, data, "hitSoundId", sounds::Place::At(ends[1]));
     let Some(hit) = hit else {
@@ -390,7 +415,10 @@ pub(super) fn tick(vm: &mut Vm<World>, gravity: Vector) {
         }
         match vm.host.base_mut(id).filter(|_| stays) {
             Some(base) => base.shot = Some(shot),
-            None => vm.host.remove_shot(id),
+            None => {
+                shot.end = vm.host.net.hits.remove(&id);
+                vm.host.end_shot(id, *shot);
+            }
         }
     }
 }
@@ -610,6 +638,7 @@ fn step(vm: &mut Vm<World>, id: u32, data: u32, shot: &mut Shot, gravity: Vector
         from = place(from, to, hit.part);
         left *= 1. - hit.part;
         has_hit = true;
+        shot.turns += 1;
         facing = hit.normal;
         to = along(from, base.velocity, left);
     }
@@ -636,6 +665,7 @@ fn strike(vm: &mut Vm<World>, id: u32, data: u32, hit: &ray::Hit, at: Vector) {
         explode(vm, id, data, hit.normal);
         return;
     }
+    vm.host.net.hit(id, at, hit.normal);
     show(vm, data, at, hit.normal);
     if is_breakable(&vm.host, hit.object) {
         let kind = vm.host.number(data, "damageType") as i32;
@@ -656,6 +686,7 @@ pub(super) fn show(vm: &mut Vm<World>, data: u32, at: Vector, facing: Vector) {
 /// Damage everything around, as the data block says.
 pub(super) fn explode(vm: &mut Vm<World>, id: u32, data: u32, facing: Vector) {
     let middle = middle(&vm.host, id);
+    vm.host.net.hit(id, middle, facing);
     show(vm, data, middle, facing);
     let number = |field| vm.host.number(data, field);
     let numbers = ["explosionRadius", "damageValue", "kickBackStrength"].map(number);

@@ -178,7 +178,7 @@ fn give(vm: &mut Vm<World>, args: &[Rc<str>], goal: Goal) -> bool {
     true
 }
 /// The object with the number of a target.
-fn target(world: &World, number: i32) -> Option<u32> {
+pub(super) fn target(world: &World, number: i32) -> Option<u32> {
     let number = usize::try_from(number).ok()?;
     match number.checked_sub(PLAYERS) {
         Some(mark) => *world.server.marks.get(mark)?,
@@ -268,6 +268,10 @@ pub(super) fn tick(world: &mut World) {
             *free = Some(id);
         }
     }
+    follow_targets(world);
+}
+/// Orders to go to something that moves.
+pub(super) fn follow_targets(world: &mut World) {
     let moved = |client: &Client| {
         let target = client.order.as_ref()?.target?;
         let [x, y, _]: Vector = world.place(target).position;

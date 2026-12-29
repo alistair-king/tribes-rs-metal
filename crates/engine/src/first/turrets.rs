@@ -81,6 +81,25 @@ impl Barrel {
         }
         self.beam = told.beams.then_some((0, 0.));
     }
+    /// The other side of `tell`.
+    pub fn say(&self, [low, high]: [f32; 2]) -> Told {
+        let phase = match self.phase {
+            Phase::Closed => 0,
+            Phase::Opening => 1,
+            Phase::Closing => 2,
+            Phase::Open => 3,
+        };
+        let [left, up] = self.turned;
+        Told {
+            turned: [
+                Some((left / TAU).rem_euclid(1.)),
+                Some((up - low) / (high - low).max(f32::MIN_POSITIVE)),
+            ],
+            fired: Some(self.fired),
+            phase: Some(phase),
+            beams: self.beams(),
+        }
+    }
     /// Whether it unfolds or folds up, if it does either.
     pub fn opens(&self) -> Option<bool> {
         match self.phase {

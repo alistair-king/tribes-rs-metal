@@ -20,6 +20,8 @@ const START: &str = "console.cs";
 pub struct Server {
     /// Seconds since the mission was loaded.
     pub(super) time: f64,
+    /// How many missions there were.
+    pub(super) missions: u32,
     calls: Vec<Call>,
     count: u64,
     pub(super) clients: Vec<Client>,
@@ -113,7 +115,6 @@ pub(super) fn register(vm: &mut Vm<World>) {
         "focusServer",
         "focusClient",
         "deleteServer",
-        "resetPlayerManager",
         "resetGhostManagers",
         "preloadServerDataBlocks",
         "checkMasterTranslation",
@@ -122,6 +123,11 @@ pub(super) fn register(vm: &mut Vm<World>) {
     ] {
         vm.register("", name, 0, usize::MAX, |_, _| ().into());
     }
+    // A new mission begins, so all that players know about the old one is over.
+    vm.register("", "resetPlayerManager", 0, 0, |vm, _| {
+        vm.host.server.missions += 1;
+        ().into()
+    });
     vm.register("Net", "kick", 1, 2, |vm, a| {
         let id = to_int(&a[0]);
         let reason = a.get(1).map(|reason| reason.to_string());

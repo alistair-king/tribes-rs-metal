@@ -40,6 +40,10 @@ impl Port {
     }
     /// A packet may get lost, so whether it left doesn't matter either.
     pub fn send(&self, to: SocketAddr, bytes: &[u8]) {
+        #[cfg(test)]
+        if loss::is_next() {
+            return;
+        }
         if is_near(&to) {
             let _ = self.0.send_to(bytes, to);
         }
@@ -57,4 +61,21 @@ pub fn parse(address: &str) -> Option<SocketAddr> {
 }
 pub fn print(address: SocketAddr) -> String {
     format!("IP:{address}")
+}
+
+/// Tests lose one of so many packets, in both directions.
+#[cfg(test)]
+pub mod loss {
+    use std::cell::Cell;
+    thread_local! {
+        pub static ONE_OF: Cell<u32> = const { Cell::new(0) };
+        static DICE: Cell<u32> = const { Cell::new(1) };
+    }
+    pub fn is_next() -> bool {
+        // Without chance, the same message could get lost every time.
+        let mut dice = DICE.get();
+        let number = crate::vm::random(&mut dice) >> 8;
+        DICE.set(dice);
+        ONE_OF.get() != 0 && number.is_multiple_of(ONE_OF.get())
+    }
 }

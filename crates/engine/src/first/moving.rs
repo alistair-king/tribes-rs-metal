@@ -75,6 +75,22 @@ impl Route {
             };
         }
     }
+    /// The other side of `tell`.
+    pub(super) fn say(&self) -> Told {
+        let going = match self.going {
+            Going::Forward => 1,
+            Going::Backward => 2,
+            Going::Stop => 3,
+        };
+        Told {
+            last: Some(self.last),
+            time: self.time,
+            going: Some((self.is_blocked, self.target, going)),
+        }
+    }
+    pub(super) fn points(&self) -> &[[Vector; 2]] {
+        &self.points
+    }
     pub(super) fn motion(&self) -> Motion {
         match self.going {
             Going::Stop => Motion::Rests,
@@ -304,7 +320,7 @@ fn advance(vm: &mut Vm<World>, id: u32) {
 }
 /// Put it where its route says, with everything that stands on it. Tells
 /// whether there is room.
-fn settle(vm: &mut Vm<World>, id: u32, by_force: bool) -> bool {
+pub(super) fn settle(vm: &mut Vm<World>, id: u32, by_force: bool) -> bool {
     let is_pushing = may(&vm.host, id, "displace");
     let [ahead, back] = ["blockForward", "blockBackward"].map(|field| may(&vm.host, id, field));
     let Some(base) = vm.host.base_mut(id) else {

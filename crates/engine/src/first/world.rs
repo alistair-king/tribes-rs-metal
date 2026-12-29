@@ -84,6 +84,9 @@ pub struct World {
     pub(super) effects: super::effects::Effects,
     pub(super) sounds: super::sounds::Sounds,
     pub(super) net: super::net::Net,
+    /// Objects that are gone, and since when. Players elsewhere still have to
+    /// hear how they ended.
+    remains: BTreeMap<u32, (f64, Object)>,
     pub(super) solids: Option<Rc<collision::Solids>>,
     /// Something that players can run into is new, gone or somewhere else.
     pub(super) is_changed: bool,
@@ -586,6 +589,52 @@ impl World {
         self.data.push(object);
         self.data_names.insert(name.to_ascii_lowercase(), id);
     }
+    /// A shot is over. Players elsewhere still have to hear how.
+    pub(super) fn end_shot(&mut self, id: u32, shot: shots::Shot) {
+        if let Some(base) = self.base_mut(id) {
+            base.shot = Some(shot.into());
+            self.take(id, self.group(id));
+            let object = self.objects.remove(&id).unwrap();
+            self.leave_remains(id, object);
+        }
+    }
+    /// A beam of a laser that only players elsewhere need as an object.
+    pub(super) fn put_flash(&mut self, data: u32, by: u32, ends: [Vector; 2], hits: bool) {
+        let base = Base {
+            team: -1,
+            data: Some(data),
+            position: ends[1],
+            shot: Some(shots::flash(by, ends, self.server.time).into()),
+            is_active: hits,
+            ..Base::default()
+        };
+        self.last = self.last.max(FIRST_OBJECT - 1) + 1;
+        let object = Object::new("LaserProjectile", "", Some(base));
+        self.leave_remains(self.last, object);
+    }
+    fn leave_remains(&mut self, id: u32, object: Object) {
+        if self.net.host.is_some() {
+            self.remains.insert(id, (self.server.time, object));
+        }
+    }
+    /// Forget what was gone long enough. The time starts again with a mission.
+    pub(super) fn clear_remains(&mut self, seconds: f64) {
+        let now = self.server.time;
+        let is_new = |time: f64| (0. ..seconds).contains(&(now - time));
+        self.remains.retain(|_, (time, _)| is_new(*time));
+    }
+    /// Everything that players elsewhere may hear of, with its class.
+    pub(super) fn told(&self) -> impl Iterator<Item = (u32, &Rc<str>)> + '_ {
+        let there = self.objects.iter().map(|(id, object)| (*id, &object.class));
+        let gone = self.remains.iter();
+        there.chain(gone.map(|(id, (_, object))| (*id, &object.class)))
+    }
+    /// The same for one object, and whether it is already gone.
+    pub(super) fn told_base(&self, id: u32) -> Option<(&Base, bool)> {
+        let gone = || self.remains.get(&id)?.1.base.as_deref();
+        let there = self.base(id).map(|base| (base, false));
+        there.or_else(|| gone().map(|base| (base, true)))
+    }
     pub(super) fn remove_shot(&mut self, id: u32) {
         if self.objects.contains_key(&id) {
             self.take(id, self.group(id));
@@ -601,6 +650,7 @@ pub(super) fn begin_server(world: &mut World) {
 pub(super) fn end_server(vm: &mut Vm<World>) {
     let world = &mut vm.host;
     super::net::host::close(world);
+    world.remains.clear();
     if let Some(mut mirror) = world.mirror.take() {
         mirror.leave(world);
     }
@@ -632,7 +682,15 @@ pub(super) fn end_server(vm: &mut Vm<World>) {
     world.sounds.end_match();
     world.solids = None;
     for file in volumes {
-        vm.files.unmount_volume(&file);
+        unmount(vm, &file);
+    }
+}
+/// A volume has lost one of its objects. The program and a server can each
+/// have one for the same file.
+fn unmount(vm: &mut Vm<World>, file: &str) {
+    let mut others = vm.host.all(&["SimVolume"]);
+    if !others.any(|id| vm.host.text(id, "fileName").eq_ignore_ascii_case(file)) {
+        vm.files.unmount_volume(file);
     }
 }
 /// Delete an object and everything in it.
@@ -656,7 +714,16 @@ pub(super) fn delete(vm: &mut Vm<World>, id: u32) {
     for object in world.objects.values_mut() {
         object.members.retain(|member| *member != id);
     }
-    world.objects.remove(&id);
+    let gone = world.objects.remove(&id);
+    // Only what blew up leaves something to see.
+    let is_blown = |object: &Object| {
+        let base = object.base.as_ref();
+        base.is_some_and(|base| base.state == State::Destroyed)
+            && is_one_of(&object.class, &["Mine", "Flier"])
+    };
+    if let Some(object) = gone.filter(is_blown) {
+        world.leave_remains(id, object);
+    }
     world.server.forget(id);
     world.screens.forget(id);
     bots::forget(world, id);
@@ -665,7 +732,7 @@ pub(super) fn delete(vm: &mut Vm<World>, id: u32) {
         world.instant = None;
     }
     if let Some(file) = volume {
-        vm.files.unmount_volume(&file);
+        unmount(vm, &file);
     }
 }
 

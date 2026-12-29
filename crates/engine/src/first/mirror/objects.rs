@@ -5,7 +5,8 @@ use crate::{
         effects::{self, UP},
         inventory::{self, Mounted},
         moving::{self, Route},
-        shots,
+        net::facts::{BULLET_SPEED, NO_TEAM, SCENERY, SPEED, STEEPEST, THINGS, YAW},
+        sensors, shots,
         space::Stance,
         turrets, vehicles, weapons,
         world::{Base, State, Thread, RECHARGE},
@@ -14,44 +15,13 @@ use crate::{
 };
 use std::f32::consts::TAU;
 
-/// How far up a player can look, in radians.
-const STEEPEST: f32 = 1.535_889_7;
-/// Metres per second and radians for one step of what players send.
-const SPEED: f32 = 1. / 512.;
-const YAW: f32 = TAU / 511.;
-/// The same for bullets.
-const BULLET_SPEED: f32 = 1. / 16.;
-/// The team of nobody.
-const NO_TEAM: i64 = 15;
-/// What has no base, as missions describe it.
-const SCENERY: [&str; 9] = [
-    "SimVolume",
-    "SimPalette",
-    "SimTerrain",
-    "Sky",
-    "StarField",
-    "Planet",
-    "Snowfall",
-    "MissionCenterPos",
-    "InteriorShape",
-];
-/// What has a data block and stands or moves around.
-const THINGS: [&str; 9] = [
-    "ObserverCamera",
-    "StaticShape",
-    "Sensor",
-    "Turret",
-    "Moveable",
-    "Item",
-    "Mine",
-    "Flier",
-    "Player",
-];
-
 impl Mirror {
     pub(super) fn begin(&mut self, vm: &mut Vm<World>, index: u32, record: &Record) {
         self.end(vm, index);
-        let id = if SCENERY.contains(&record.class) {
+        let id = if record.class == "SimLight" {
+            // The files of the buildings have all the light.
+            return;
+        } else if SCENERY.contains(&record.class) {
             scenery(vm, record)
         } else if THINGS.contains(&record.class) {
             let base = Base {
@@ -86,6 +56,11 @@ impl Mirror {
         if vm.host.base(id).is_none() {
             return;
         }
+        if record.flag("gone") {
+            // It blew up, and nothing stays.
+            blow_up(vm, id);
+            return self.end(vm, index);
+        }
         self.game(vm, id, record);
         self.shape(vm, id, record, is_new);
         match record.class {
@@ -116,7 +91,11 @@ impl Mirror {
         let client = |name| record.int(name).map_or(0, |n| n as u32 + CLIENTS);
         let (owner, control) = (client("owner"), client("control"));
         let base = vm.host.base_mut(id).unwrap();
-        base.team = if team == NO_TEAM { -1 } else { team as i32 };
+        base.team = if team == i64::from(NO_TEAM) {
+            -1
+        } else {
+            team as i32
+        };
         base.owner = owner;
         if control != self.own {
             base.control = control;
@@ -156,14 +135,19 @@ impl Mirror {
         }
         let base = vm.host.base_mut(id).unwrap();
         if let Some(works) = record.int("works") {
-            base.state = match (works, record.int("disabled")) {
+            let state = match (works, record.int("disabled")) {
                 (1.., _) => State::Enabled,
                 (_, Some(1..)) => State::Disabled,
                 _ => State::Destroyed,
             };
             base.damage = record.float("damage").unwrap_or(0.);
+            let is_other = std::mem::replace(&mut base.state, state) != state;
+            if state == State::Destroyed && is_other && !is_new {
+                blow_up(vm, id);
+            }
         }
         if let Some(active) = record.int("active") {
+            let base = vm.host.base_mut(id).unwrap();
             base.is_active = active != 0;
         }
     }
@@ -251,6 +235,8 @@ impl Mirror {
         };
         if let Some(route) = &mut vm.host.base_mut(id).unwrap().route {
             route.tell(&told);
+            // Without this, one that stands still would never get there.
+            moving::settle(vm, id, true);
         }
     }
     fn vehicle(&mut self, vm: &mut Vm<World>, id: u32, record: &Record, is_new: bool) {
@@ -289,7 +275,7 @@ impl Mirror {
     fn shot(&self, vm: &mut Vm<World>, record: &Record) -> Option<u32> {
         let name = data::name(&data_class(record.class), record.int("datablock")?);
         let data = vm.host.find_data(&name)?;
-        let by = self.object(record.int("shooter")).unwrap_or(0);
+        let by = self.numbered(record.int("shooter")).unwrap_or(0);
         let place = |name| record.place(name);
         if record.class == "LaserProjectile" {
             let from = place("position").or_else(|| Some(weapons::end_of(vm, by)?.position));
@@ -312,13 +298,13 @@ impl Mirror {
         self.reach(&mut vm.host, id, record);
         Some(id)
     }
-    fn object(&self, number: Option<i64>) -> Option<u32> {
+    fn numbered(&self, number: Option<i64>) -> Option<u32> {
         self.ids.get(&(number? as u32)).copied()
     }
     /// What a beam reaches now.
     fn reach(&self, world: &mut World, id: u32, record: &Record) {
         if ["Lightning", "RepairEffect"].contains(&record.class) {
-            let target = self.object(record.int("target"));
+            let target = self.numbered(record.int("target"));
             let offset = record.place("offset").unwrap_or_default();
             shots::reach(world, id, target.map(|target| (target, offset)));
         }
@@ -369,6 +355,12 @@ impl Mirror {
     }
 }
 
+fn blow_up(vm: &mut Vm<World>, id: u32) {
+    let middle = sensors::middle(&vm.host, id);
+    if let Some(data) = vm.host.data(id) {
+        shots::show(vm, data, middle, UP);
+    }
+}
 /// What a mission has from the start and what never changes.
 fn scenery(vm: &mut Vm<World>, record: &Record) -> u32 {
     let id = vm.host.put_object(record.class, "", None, None);

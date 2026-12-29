@@ -414,6 +414,9 @@ Read from the program: sending `0x58bbf4`, receiving `0x58bec0`, confirmations `
 - **Names** have up to 16 letters. `\`, `"`, `~` and everything outside of ASCII become `*`. If someone has the name, it gets `.1` and so on.
 - **Inside of a packet** (`0x550348`, `0x5506d0`): the sender's pause and size, if they changed, and those that it wants from the other side. Then events, the player's part, and the objects, each only if there is any. `$pref::PacketRate` is between 1 and 30 (10), `$pref::PacketSize` between 100 and 450 bytes (200).
 - **The player's part to the server** (`0x405cb0`, `0x405e70`): how wide the player sees, the number of the first move, and up to 30 moves that the server hasn't confirmed. Each move only says what differs from the one before.
+- **What a server says first**, as the recordings show it: teams, players, calls of script functions, all data blocks by their kind, names on the map, and scores. Then the objects that everyone always knows (volumes, palettes, ground, sky, sun, buildings, area of the mission), each with its number on the server, and a bit that says when they are complete. The player's program answers with the script call `CGADone`. Only then come the others.
+- **Shots have no message of their own for the explosion.** Their last message says where and when they ended. The same holds for stations and mines: they explode when a message says that they don't work any more.
+- **Orders** have 1 as long as nobody accepted them, and 2 after that. An order to oneself starts with 2.
 - **The server** skips moves that it has, does one for each 32 ms, and tells how many it did.
 
 ## How players of the first Tribes move

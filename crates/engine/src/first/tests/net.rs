@@ -6,17 +6,29 @@ use super::{
 use crate::{
     first::{
         client,
+        effects::Form,
         net::{
+            data, facts,
             letter::Letter,
             line::{Line, News, Silence},
+            link::Link,
+            port::loss,
         },
+        player::Move,
         program::Program,
+        recording::Block,
         server,
         world::World,
     },
+    matrix::Vector,
+    network::wire::Value,
     vm::random,
 };
-use std::net::{Ipv4Addr, SocketAddr};
+use std::{
+    f32::consts::PI,
+    net::{Ipv4Addr, SocketAddr},
+    rc::Rc,
+};
 
 /// A line that loses, doubles and delays packets.
 struct Bad {
@@ -199,6 +211,13 @@ impl Pair {
             server::advance(&mut self.server, 0.032);
         }
     }
+    /// False if it didn't happen in time.
+    fn wait_until(&mut self, seconds: f64, is_so: impl Fn(&Self) -> bool) -> bool {
+        (0..(seconds / 0.032) as u32).any(|_| {
+            self.wait(0.033);
+            is_so(self)
+        })
+    }
     fn join(&mut self) {
         let address = self.address();
         let script = format!("$Pref::PlayGameMode = \"JOIN\"; connect(\"IP:{address}\");");
@@ -219,6 +238,68 @@ impl Pair {
     fn mistake(&self) -> String {
         let text = self.player.vm.global("errorString").to_string();
         text.rsplit('\n').next().unwrap_or_default().to_owned()
+    }
+}
+impl Pair {
+    /// The objects that the player knows: here, and there.
+    fn known(&self) -> Vec<[u32; 2]> {
+        let host = self.server.host.net.host.as_ref().unwrap();
+        let mirror = self.player.vm.host.mirror.as_ref().expect("a server");
+        let known = host.known(client::FIRST).into_iter();
+        let known = known.map(|(id, number)| (id, mirror.object(number)));
+        // Lights have no use there.
+        let known = known.filter(|(id, _)| !self.server.host.is_a(*id, "SimLight"));
+        known
+            .map(|(id, there)| [id, there.unwrap_or_else(|| panic!("{id} is missing"))])
+            .collect()
+    }
+    /// Everything that the player knows has to be as the server has it.
+    fn compare(&self) -> BTreeMap<String, u32> {
+        let (here, there) = (&self.server.host, &self.player.vm.host);
+        let mut counts = BTreeMap::new();
+        for [id, other] in self.known() {
+            let class = here.class(id);
+            let name = facts::class_of(&class).unwrap();
+            let place = format!("{class} {id}");
+            assert!(there.class(other).eq_ignore_ascii_case(name), "{place}");
+            *counts.entry(name.to_owned()).or_default() += 1;
+            if facts::SCENERY.contains(&name) {
+                let [a, b] = [(here, id), (there, other)].map(|(world, id)| {
+                    let mut fields = data::record(world, id, name).fields;
+                    // Buildings belong to nobody.
+                    fields.retain(|(name, _)| !["team", "owner", "control"].contains(name));
+                    fields
+                });
+                assert_eq!(a, b, "{place}");
+                continue;
+            }
+            let bases = here.base(id).zip(there.base(other));
+            let (a, b) = bases.unwrap_or_else(|| panic!("{place} is gone"));
+            let number = |world: &World, data: Option<u32>| data::place(world, data?);
+            assert_eq!(number(here, a.data), number(there, b.data), "{place}");
+            assert_eq!(a.team, b.team, "{place}");
+            assert!(a.state == b.state, "{place}");
+            let has_state = ["StaticShape", "Sensor", "Turret", "Moveable"].contains(&name);
+            assert!(!has_state || a.is_active == b.is_active, "{place}");
+            assert_eq!(a.route.is_some(), b.route.is_some(), "{place}");
+            // The others only have a name while the map is open.
+            let is_mark = name == "StaticShape" && here.server.marks.contains(&Some(id));
+            assert!(!is_mark || a.map_name == b.map_name, "{place}");
+            let far = |a: Vector, b: Vector| (0..3).map(|i| (a[i] - b[i]).abs()).sum::<f32>();
+            // Lifts and players may have gone on.
+            let most = if a.route.is_some() || a.body.is_some() {
+                1.
+            } else {
+                0.01
+            };
+            assert!(
+                far(a.position, b.position) < most,
+                "{place}: {:?} {:?}",
+                a.position,
+                b.position
+            );
+        }
+        counts
     }
 }
 impl Drop for Pair {
@@ -317,4 +398,297 @@ fn a_letter_says_who_wants_to_join() {
         mistake(|l| l.release = "2.0".into()),
         Some("Wrong game version.")
     );
+}
+
+/// The data blocks of a server of the time are in a recording. Ours says the
+/// same about the same scripts.
+#[test]
+#[ignore = "requires the first game"]
+fn data_blocks_are_those_of_the_original() {
+    // What the original never sets, and what its servers had in other versions.
+    const OTHERS: [&str; 11] = [
+        "isPerspective",
+        "isVisible",
+        "showInventory",
+        "explodeOnRest",
+        "boxCrouchHeight",
+        "boxNormalHeight",
+        "mapFilter",
+        "description",
+        "price",
+        "liveTime",
+        "totalTime",
+    ];
+    let vm = begin("Raindance");
+    let world = &vm.host;
+    let is_same = |a: &Value, b: &Value| match (a, b) {
+        (Value::Text(a), Value::Text(b)) => a.eq_ignore_ascii_case(b),
+        (Value::Number(a), Value::Number(b)) => (a - b).abs() < 0.005,
+        (Value::Word(a), Value::Word(b)) if a != b => {
+            let [a, b] = [a, b].map(|n| f32::from_bits(*n));
+            (a - b).abs() < 2e-5 * a.abs()
+        }
+        _ => a == b,
+    };
+    let (_, recording) = recordings::recordings().swap_remove(0);
+    let mut link = Link::default();
+    let (mut count, mut wrong) = (0, BTreeMap::new());
+    for (_, block) in recording.blocks() {
+        let Block::Packet(packet) = block else {
+            continue;
+        };
+        for event in link.receive(packet).unwrap().events {
+            let Some(Value::Record(data)) = event.get("data") else {
+                continue;
+            };
+            let index = event.int("index").unwrap() as usize;
+            let id = world.all_data(data.class).nth(index).unwrap();
+            let own = data::record(world, id, data.class);
+            count += 1;
+            assert_eq!(own.fields.len(), data.fields.len(), "{}", world.name(id));
+            for (a, b) in data.fields.iter().zip(&own.fields) {
+                assert_eq!(a.0, b.0, "{}", world.name(id));
+                if !is_same(&a.1, &b.1) && !OTHERS.contains(&a.0) {
+                    let place = format!("{} {}: {:?} {:?}", data.class, a.0, a.1, b.1);
+                    wrong.insert(place, world.name(id));
+                }
+            }
+        }
+    }
+    println!("{count} data blocks, {wrong:#?}");
+    assert_eq!((count, wrong.len()), (388, 0));
+}
+/// Join a server with each of these missions and compare the worlds.
+fn missions_arrive(part: usize) {
+    let missions = crate::first::world::missions(&installed(), &nobody()).unwrap();
+    let mut all = BTreeMap::new();
+    for mission in missions.iter().skip(part).step_by(PARTS) {
+        let mut pair = Pair::new(mission);
+        pair.join();
+        pair.wait(12.);
+        assert_eq!(pair.mistake(), "", "{mission}");
+        let [here, there] = [&pair.server, &pair.player.vm].map(|vm| {
+            let server = &vm.host.server;
+            let mut people: Vec<_> = server.clients.iter().collect();
+            people.sort_by_key(|client| client.id);
+            let people = people.into_iter();
+            let people = people.map(|c| (c.id, c.person.name.clone(), c.team, c.skin.clone()));
+            {
+                let scores: Vec<_> = server
+                    .scores
+                    .range(0..)
+                    .map(|s| (*s.0, s.1.clone()))
+                    .collect();
+                let team = server.client_by_id(client::FIRST).unwrap().team;
+                let lines = server.objectives.get(&team).cloned().unwrap_or_default();
+                (
+                    people.collect::<Vec<_>>(),
+                    server.headings.clone(),
+                    scores,
+                    lines,
+                )
+            }
+        });
+        assert_eq!(here, there, "{mission}");
+        // The server only says this once the player has got the scenery.
+        assert_eq!(*pair.player.vm.global("ServerMission"), **mission);
+        let counts = pair.compare();
+        println!("{mission}: {counts:?}");
+        for class in ["SimTerrain", "Sky", "SimPalette", "ObserverCamera"] {
+            assert!(counts.contains_key(class), "{mission} has no {class}");
+        }
+        for (class, count) in counts {
+            *all.entry(class).or_insert(0) += count;
+        }
+    }
+    for class in ["Turret", "StaticShape", "InteriorShape", "Item"] {
+        assert!(all.contains_key(class), "no {class}");
+    }
+}
+const PARTS: usize = 6;
+#[test]
+#[ignore = "requires the first game"]
+fn missions_arrive_first() {
+    missions_arrive(0);
+}
+#[test]
+#[ignore = "requires the first game"]
+fn missions_arrive_second() {
+    missions_arrive(1);
+}
+#[test]
+#[ignore = "requires the first game"]
+fn missions_arrive_third() {
+    missions_arrive(2);
+}
+#[test]
+#[ignore = "requires the first game"]
+fn missions_arrive_fourth() {
+    missions_arrive(3);
+}
+#[test]
+#[ignore = "requires the first game"]
+fn missions_arrive_fifth() {
+    missions_arrive(4);
+}
+#[test]
+#[ignore = "requires the first game"]
+fn missions_arrive_last() {
+    missions_arrive(5);
+}
+
+/// Where something exploded in this tick.
+fn explosions(world: &World) -> impl Iterator<Item = Vector> + '_ {
+    let all = world.effects.all.iter();
+    // Smoke has no variants.
+    let all = all.filter(|e| matches!(e.form, Form::Shape { pick, .. } if pick > 0.));
+    all.filter(|effect| effect.start == world.server.time)
+        .map(|effect| effect.at)
+}
+/// Someone fires every weapon next to a player elsewhere.
+fn a_fight_arrives(one_of: u32) {
+    loss::ONE_OF.set(one_of);
+    let mut pair = Pair::new("BloodRunsCold");
+    pair.join();
+    // The match only begins after a while.
+    pair.wait(30.);
+    let server = &mut pair.server;
+    let other = client::join(server, client::Person::default());
+    pair.wait(1.);
+    let body = |pair: &Pair, id| {
+        let client = pair.server.host.server.client_by_id(id).unwrap();
+        client.owned.expect("a body")
+    };
+    for id in [client::FIRST, other] {
+        for is_down in [true, false] {
+            client::watcher_fires(&mut pair.server, id, is_down);
+        }
+    }
+    let is_there = pair.wait_until(30., |pair| {
+        let owned = |id| pair.server.host.server.client_by_id(id).unwrap().owned;
+        let own = owned(client::FIRST);
+        let mut known = pair.known().into_iter();
+        own.is_some() && known.any(|[id, _]| Some(id) == own)
+    });
+    assert!(is_there);
+    let [own, shooter] = [client::FIRST, other].map(|id| body(&pair, id));
+    let [x, y, z] = pair.server.host.place(own).position;
+    let base = pair.server.host.base_mut(shooter).unwrap();
+    base.position = [x + 4., y, z + 2.];
+    base.energy = 60.;
+    pair.wait(2.);
+    let known: BTreeMap<_, _> = pair.known().into_iter().map(|[a, b]| (a, b)).collect();
+    let there = |id: u32| *known.get(&id).expect("a known body");
+    let own_client = pair.player.vm.host.local.steered(&pair.player.vm.host);
+    assert_eq!(own_client, Some(there(own)));
+
+    let weapons = [
+        ("Blaster", "", "Bullet"),
+        ("Chaingun", "BulletAmmo", "Bullet"),
+        ("PlasmaGun", "PlasmaAmmo", "Bullet"),
+        ("GrenadeLauncher", "GrenadeAmmo", "Grenade"),
+        ("Mortar", "MortarAmmo", "Grenade"),
+        ("DiscLauncher", "DiscAmmo", "Rocket"),
+        ("LaserRifle", "", "beam"),
+        ("EnergyRifle", "", "Lightning"),
+        ("TargetingLaser", "", "TargetLaser"),
+        ("RepairGun", "", "RepairEffect"),
+    ];
+    for (weapon, ammo, shot) in weapons {
+        let mut asks = |name: &str, args: &[&str]| {
+            let mut all = vec![other.to_string().into()];
+            all.extend(args.iter().map(|arg| Rc::from(*arg)));
+            pair.server.call_in("Player", name, &all).to_string()
+        };
+        if !ammo.is_empty() {
+            asks("setItemCount", &[ammo, "3"]);
+        }
+        asks("setItemCount", &[weapon, "1"]);
+        asks("mountItem", &[weapon, "0"]);
+        pair.wait(1.5);
+        let held = |world: &World, id: u32| {
+            let mounted = world.base(id)?.gear.mounted[0].as_ref()?;
+            data::place(world, mounted.item)
+        };
+        let is = held(&pair.server.host, shooter);
+        assert!(is.is_some(), "{weapon}");
+        // Whatever gets lost only comes later.
+        let arrives = pair.wait_until(8., |pair| held(&pair.player.vm.host, there(shooter)) == is);
+        assert!(arrives, "{weapon}");
+
+        let gear = &pair.server.host.base(shooter).unwrap().gear;
+        assert!(!gear.is_dead(), "{weapon}");
+        let (mut all, mut seen, mut has_shot) = (Vec::new(), Vec::new(), [false; 2]);
+        for tick in 0..190 {
+            let to = pair.server.host.place(own).position;
+            let base = pair.server.host.base_mut(shooter).unwrap();
+            base.energy = base.energy.max(30.);
+            base.damage = 0.;
+            // A little down, so that it hits the ground, or at the player.
+            let repairs = weapon == "RepairGun";
+            let turned = if repairs { [PI / 2., -0.1] } else { [0., -0.3] };
+            base.body.as_mut().unwrap().player.turned = turned;
+            base.rotation[2] = turned[0];
+            if repairs {
+                base.position = [to[0] + 4., to[1], to[2]];
+                base.velocity = [0.; 3];
+            }
+            let hurt = if repairs { 0.5 } else { 0. };
+            pair.server.host.base_mut(own).unwrap().damage = hurt;
+            let wish = Move {
+                fire: tick < if ammo.is_empty() { 60 } else { 25 },
+                ..Move::default()
+            };
+            client::steer(&mut pair.server, other, wish);
+            pair.wait(0.032);
+            let worlds = [&pair.server.host, &pair.player.vm.host];
+            for (has_shot, world) in has_shot.iter_mut().zip(worlds) {
+                *has_shot |= match shot {
+                    "beam" => {
+                        let mut effects = world.effects.all.iter();
+                        effects.any(|effect| matches!(effect.form, Form::Beam { .. }))
+                    }
+                    _ => world.all(&[shot]).next().is_some(),
+                };
+            }
+            all.extend(explosions(&pair.server.host));
+            seen.extend(explosions(&pair.player.vm.host));
+        }
+        // Some hit the ground before anyone sees them fly.
+        assert!(has_shot[1] || !seen.is_empty(), "{weapon} {has_shot:?}");
+        println!("{weapon}: {} explosions, {} there", all.len(), seen.len());
+        assert_eq!(all.len(), seen.len(), "{weapon}: {all:?} {seen:?}");
+        for at in &all {
+            let far = |other: &Vector| {
+                let way: Vector = std::array::from_fn(|i| other[i] - at[i]);
+                way.iter().map(|n| n * n).sum::<f32>().sqrt()
+            };
+            let mut others = seen.iter();
+            let is_there = others.any(|other| far(other) < 1.);
+            assert!(is_there, "{weapon} at {at:?}: {seen:?}");
+        }
+    }
+    pair.wait(1.);
+    pair.compare();
+    let warnings = pair.server.console.iter();
+    let mut warnings = warnings.filter(|(_, line)| line.contains("can't be sent"));
+    assert!(warnings.next().is_none());
+
+    // The next mission.
+    pair.server.eval_text("Server::loadMission(\"Raindance\");");
+    pair.wait(40.);
+    assert_eq!(*pair.player.vm.global("ServerMission"), *"Raindance");
+    let counts = pair.compare();
+    assert!(counts["Turret"] > 0, "{counts:?}");
+    loss::ONE_OF.set(0);
+}
+#[test]
+#[ignore = "requires the first game"]
+fn a_fight_arrives_as_it_is() {
+    a_fight_arrives(0);
+}
+#[test]
+#[ignore = "requires the first game"]
+fn a_fight_arrives_although_packets_get_lost() {
+    a_fight_arrives(6);
 }
