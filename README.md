@@ -4,7 +4,7 @@
 ![Dangerous Crossings in Tribes 2](docs/images/dangerous-crossings.png)
 
 
-[Link to play online in the browser](https://alistair-king.github.io/tribes2-rs/)
+[Play in the browser](https://alistair-king.github.io/tribes2-rs/)
 
 This project brings Starsiege: Tribes and Tribes 2 to the Mac with Apple Silicon, and to the browser, too. They aren't remakes. The original games kept their rules in scripts written in TorqueScript, and we run those same scripts. We only provide the engine below them: files, the script language, objects, movement, collision, graphics and sound.
 
