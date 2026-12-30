@@ -1,7 +1,10 @@
-# Starsiege: Tribes and Tribes 2 for the Macintosh
+# Starsiege: Tribes and Tribes 2 for the Macintosh and the Web
 
 ![Stonehenge in Starsiege: Tribes](docs/images/stonehenge.png)
 ![Dangerous Crossings in Tribes 2](docs/images/dangerous-crossings.png)
+
+
+[Link to play online in the browser](https://alistair-king.github.io/tribes2-rs/)
 
 This project brings Starsiege: Tribes and Tribes 2 to the Mac with Apple Silicon, and to the browser, too. They aren't remakes. The original games kept their rules in scripts written in TorqueScript, and we run those same scripts. We only provide the engine below them: files, the script language, objects, movement, collision, graphics and sound.
 
@@ -12,7 +15,7 @@ This repository contains no game files, only the engine. This is an unofficial f
 
 ## Install
 
-This is for the Mac version. The one for the browser is [further below](#in-a-browser).
+[This is for the Mac version. The one for the browser is [further below](#in-a-browser).
 
 ### Download the app
 
