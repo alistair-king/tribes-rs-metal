@@ -2,8 +2,9 @@
 export const GAMES = {
   second: {
     title: "Tribes 2",
-    drop: ["Drop ", "tribes2gsi.exe", " here, or choose it."],
-    need: "You need the original installer.",
+    get: { to: "https://depot.tribes2.net/legacy/tribes2gsi.exe", name: "Download tribes2gsi.exe", about: "The original installer, 565 MB, from depot.tribes2.net" },
+    drop: ["Then drop ", "tribes2gsi.exe", " here, or choose it."],
+    need: "The page never runs the installer.",
     room: "610 MB",
     link: { to: "https://www.tribesnext.com/", name: "TribesNext", rest: " is the community project that keeps the original game playable online." },
     bring: "Drop recordings (.rec), map packs (.vl2), mods (a folder or a .zip) or your saved settings here, or choose them.",
@@ -11,8 +12,14 @@ export const GAMES = {
   },
   first: {
     title: "Starsiege: Tribes",
-    drop: ["Drop a ", ".zip", " of the game here, or choose it."],
-    need: "You need your own copy of the game from 1998, as a ZIP file with its folder in it, such as tribes_fullgame.zip.",
+    // Links to the file itself stop working after a while.
+    get: {
+      to: "https://www.gamepressure.com/download/starsiege-tribes-game/zd145c",
+      name: "Get tribes_fullgame.zip",
+      about: "The full game, 118 MB. This opens its page at Gamepressure, where you download it",
+    },
+    drop: ["Then drop ", "tribes_fullgame.zip", " here, or choose it."],
+    need: "Another ZIP file with the folder of the game in it may work, too.",
     room: "170 MB",
     bring: "Drop recordings (.rec), scripts (.cs, a folder or a .zip), maps (a .zip) or your saved settings here, or choose them.",
     folder: "Add a script folder",

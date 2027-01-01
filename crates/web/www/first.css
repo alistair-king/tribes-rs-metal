@@ -53,7 +53,7 @@ html[data-game="first"] {
 
   /* Amber letters in boxes with a double green line. */
   #state, #note b, .thing p, label { color: var(--label); }
-  #note, #shelf > p, #left, .thing small { color: var(--text); }
+  #note, #shelf > p, #left, #get small, .thing small { color: var(--text); }
   code, h2 { color: #fff; }
   #note a { color: #fff; }
   #choose, #shelf, pre, progress { border: 4px double var(--line); background: var(--field); }
@@ -64,7 +64,7 @@ html[data-game="first"] {
     min-width: 0; padding: .1rem .7rem; border: 1px solid #1d3217; border-width: 2px 0; border-radius: 0; font-weight: 600; font-size: 1rem;
     color: #061203; background: linear-gradient(#257612, #68af56 25% 75%, #257612); box-shadow: 0 0 5px #4fa03a99; text-shadow: 0 0 4px #c8ffb4;
   }
-  button:hover, button:focus-visible, label:hover .button, label.over .button, input:focus-visible + .button { border-color: #c8ffb4; box-shadow: 0 0 9px 1px #8fe070; }
+  button:hover, button:focus-visible, a.button:is(:hover, :focus-visible), label:hover .button, label.over .button, input:focus-visible + .button { border-color: #c8ffb4; box-shadow: 0 0 9px 1px #8fe070; }
   button:active, label:active .button { background: #8fe070; }
   .dark, #forget { color: #15151c; background: linear-gradient(#4a4a55, #85858f 25% 75%, #4a4a55); border-color: #26262c; box-shadow: none; text-shadow: 0 0 4px #cfcfda; }
   /* The menu's own commands are only letters that glow. */

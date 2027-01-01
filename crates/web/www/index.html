@@ -44,7 +44,9 @@
     font: 1rem/1.5 var(--narrow); letter-spacing: .05em; text-transform: uppercase; color: #001410; cursor: pointer;
     background: linear-gradient(#1da980, #1a9471 55%, #16725a); box-shadow: 0 1px 2px #000a;
   }
-  button:hover, button:focus-visible, label:hover .button, label.over .button, input:focus-visible + .button { outline: none; border-color: var(--glow); box-shadow: 0 0 0 1px var(--glow), 0 0 9px 1px var(--glow); }
+  a.button { text-decoration: none; text-transform: none; }
+  #get small { display: block; margin-top: .5rem; color: #7dbebc; text-wrap: balance; }
+  button:hover, button:focus-visible, a.button:is(:hover, :focus-visible), label:hover .button, label.over .button, input:focus-visible + .button { outline: none; border-color: var(--glow); box-shadow: 0 0 0 1px var(--glow), 0 0 9px 1px var(--glow); }
   button:active, label:active .button { background: linear-gradient(#16725a, #1a9471); }
   .buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem 1.5rem; }
   .buttons:not(:has(> :not([hidden]))) { display: none; }
@@ -99,6 +101,7 @@
   <h1><span id="plain">TRIBES 2</span><img id="title" alt="TRIBES 2" hidden></h1>
   <div id="window">
     <p id="state" role="status">Looking for the game…</p>
+    <p id="get" hidden><a class="button" target="_blank" rel="noopener"></a><small></small></p>
     <label id="choose" hidden>
       <span id="drop"></span>
       <input type="file" accept=".exe,.zip">
@@ -106,7 +109,7 @@
     </label>
     <progress id="progress" max="1" value="0" aria-label="Unpacked" hidden></progress>
     <progress id="wait" aria-label="Loading" hidden></progress>
-    <p id="note" hidden><b id="need"></b> It stays on this computer: the page only unpacks it into the storage of your browser, which takes about <b id="room"></b>. You can remove it from this page at any time.
+    <p id="note" hidden><b id="need"></b> Your file stays on this computer: the page only unpacks it into the storage of your browser, which takes about <b id="room"></b>. You can remove it from this page at any time.
       <span id="link"><a target="_blank" rel="noopener"></a><b></b></span></p>
     <pre id="licence" tabindex="0" hidden></pre>
     <p id="left" hidden>Your settings, recordings, maps and mods are still in this browser (<span></span>). <button class="dark">Remove those too</button></p>

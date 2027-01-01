@@ -6,10 +6,10 @@ import { Shelf, size } from "./shelf.js";
 import { Sound } from "./sound.js";
 
 const part = (id) => document.getElementById(id);
-const PARTS = ["choose", "progress", "wait", "note", "licence", "accept", "play", "forget", "mods", "choices", "shelf", "left", "games"];
+const PARTS = ["get", "choose", "progress", "wait", "note", "licence", "accept", "play", "forget", "mods", "choices", "shelf", "left", "games"];
 const input = part("choose").querySelector("input");
 const READY = ["games", "play", "choices", "shelf", "forget"];
-const MISSING = ["games", "choose", "note"];
+const MISSING = ["games", "get", "choose", "note"];
 // The engine with one of the games.
 let worker;
 let game;
@@ -98,11 +98,13 @@ function turnTo(name) {
     asked.set("game", game);
     history.replaceState(null, "", `?${asked}`);
   }
-  const { title, drop, need, room, link, bring, folder } = GAMES[game];
+  const { title, get, drop, need, room, link, bring, folder } = GAMES[game];
   document.title = title;
   document.documentElement.dataset.game = game;
   part("plain").textContent = part("title").alt = title.toUpperCase();
   for (const button of part("games").children) button.ariaPressed = `${button.value === game}`;
+  Object.assign(part("get").querySelector("a"), { href: get.to, textContent: get.name });
+  part("get").querySelector("small").textContent = get.about;
   const file = Object.assign(document.createElement("code"), { textContent: drop[1] });
   part("drop").replaceChildren(drop[0], file, drop[2]);
   part("need").textContent = need;

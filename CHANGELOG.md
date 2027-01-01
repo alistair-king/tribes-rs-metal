@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.36 — 2027-01-01
+
+### Added
+
+- In the browser, the page that asks for a game has a button to get the right file. For Tribes 2 it downloads `tribes2gsi.exe` directly. For Starsiege: Tribes it opens the download page at Gamepressure, whose links to the file itself expire.
+
 ## 0.3.35 — 2026-12-30
 
 ### Changed

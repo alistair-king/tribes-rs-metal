@@ -91,7 +91,7 @@ The first two run without a browser, so `cargo test -p tribes-web` tests them.
 
 ## Starsiege: Tribes
 
-`games.js` holds what the page says for each game. Turning to the other one starts a new worker with the name `first` or `second`, and everything else follows from that name: `is_first` in Rust, and the folder in the storage. Tribes 2 was here first and stays at the top, and the other game has all its files in `first/`. Dropping a `.zip` as the installer or a `.exe` chooses the game, too.
+`games.js` holds what the page says for each game, and where its file can be downloaded. Turning to the other one starts a new worker with the name `first` or `second`, and everything else follows from that name: `is_first` in Rust, and the folder in the storage. Tribes 2 was here first and stays at the top, and the other game has all its files in `first/`. Dropping a `.zip` as the installer or a `.exe` chooses the game, too.
 
 `Player` runs either the `Play` of Tribes 2 or the `Program` of the first game. `index.js` writes the name of the game to `data-game` of the page, and everything in `first.css` depends on that. Once the game is unpacked, the page shows the picture behind its main menu, and moves below the name in it.
 
