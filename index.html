@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Tribes</title>
+<style>
+  /* Looks like the windows of Tribes 2, whose own pictures and fonts can't be
+     here. Once the player's copy is unpacked, two of them come from there. */
+  :root { color-scheme: dark; --text: #a9f0ee; --glow: #b4e6ea; --teal: #037676; --field: #0b1a1b; --narrow: "Univers Condensed", "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", sans-serif; }
+  * { box-sizing: border-box; }
+  body {
+    display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 1.5rem;
+    font: 1rem/1.5 "Avenir Next", "Segoe UI", system-ui, sans-serif; letter-spacing: .03em; color: var(--text);
+    background:
+      repeating-radial-gradient(circle at 50% 42%, transparent 0 88px, #7fd0ee08 89px 91px, transparent 92px 120px),
+      radial-gradient(ellipse at 50% 115%, #4a2a18 0, transparent 60%),
+      linear-gradient(#030303, #0a0503) fixed;
+  }
+  /* The rails at the sides fade out towards the top. */
+  main { position: relative; width: min(38rem, 100%); padding: 0 16px 16px; }
+  main::before { content: ""; position: absolute; inset: 14px 0 0; border-radius: 0 0 9px 9px; background: linear-gradient(to top, var(--teal) 15%, #025c5c 45%, transparent); }
+  h1 {
+    position: relative; margin: 0; border-radius: 6px 6px 0 0; text-align: center; color: #000;
+    font: 900 1.25rem/1.9rem "Eurostile Extended", "Helvetica Neue", Arial, sans-serif; letter-spacing: 0;
+    background: linear-gradient(#03909c, #038d99 60%, #057e88);
+  }
+  #plain { display: inline-block; transform: scaleX(1.45); }
+  #title { display: block; height: 1.9rem; margin: auto; padding: .2rem 0; }
+  #window { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; padding: 1.25rem; text-align: center; background: linear-gradient(#1b474b, #121e1f 40%, #121e1f 60%, #265156); }
+  #window > p { margin: 0; }
+  #note { font-size: .875rem; color: #7dbebc; text-wrap: balance; }
+  #note span { display: block; margin-top: .75rem; text-wrap: balance; }
+  footer { position: relative; margin-top: .75rem; font-size: .75rem; text-align: center; color: #7dbebc; }
+  #note a, footer a { color: var(--text); }
+  :is(#note, footer) a:is(:hover, :focus-visible) { color: #fff; }
+  code { font: inherit; color: #fff; }
+  b { font-weight: inherit; }
+  #games { position: relative; display: flex; justify-content: center; gap: .75rem; margin-bottom: 1rem; }
+  #games button { text-transform: none; color: var(--text); background: #0c4133; border-color: #0c4133; }
+  #games [aria-pressed="true"] { color: #001410; background: linear-gradient(#1da980, #16725a); }
+
+  button, .button {
+    display: inline-block; min-width: 9rem; padding: .25rem 1.25rem; border: 1px solid #0c4133; border-top-color: #8ed5c1; border-radius: 3px;
+    font: 1rem/1.5 var(--narrow); letter-spacing: .05em; text-transform: uppercase; color: #001410; cursor: pointer;
+    background: linear-gradient(#1da980, #1a9471 55%, #16725a); box-shadow: 0 1px 2px #000a;
+  }
+  a.button { text-decoration: none; text-transform: none; }
+  #get small { display: block; margin-top: .5rem; color: #7dbebc; text-wrap: balance; }
+  button:hover, button:focus-visible, a.button:is(:hover, :focus-visible), label:hover .button, label.over .button, input:focus-visible + .button { outline: none; border-color: var(--glow); box-shadow: 0 0 0 1px var(--glow), 0 0 9px 1px var(--glow); }
+  button:active, label:active .button { background: linear-gradient(#16725a, #1a9471); }
+  .buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem 1.5rem; }
+  .buttons:not(:has(> :not([hidden]))) { display: none; }
+  #forget, .dark { color: var(--text); background: #0c4133; border-color: #0c4133; }
+
+  #choose { position: relative; display: grid; justify-items: center; gap: 1rem; padding: 1.75rem 1rem; border: 1px solid #3c6a78; background: var(--field); cursor: pointer; }
+  #choose.over { border-color: var(--glow); box-shadow: inset 0 0 24px #1da98066; }
+  #mods { display: flex; align-items: center; gap: .6rem; }
+  select { padding: .3rem .5rem; border: 1px solid #3c6a78; border-radius: 3px; font: inherit; color: var(--text); background: #0c4133; max-width: 12rem; }
+  select:focus-visible { outline: 1px solid var(--glow); }
+  #shelf { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; padding: 1rem; border: 1px solid #3c6a78; background: var(--field); }
+  #shelf.over { border-color: var(--glow); box-shadow: inset 0 0 24px #1da98066; }
+  #shelf p { margin: 0; }
+  #shelf > p, #left { font-size: .875rem; color: #7dbebc; text-wrap: balance; }
+  #left button { display: block; margin: .75rem auto 0; }
+  #things { display: grid; gap: .5rem; max-height: 40vh; overflow: auto; text-align: left; scrollbar-color: #1a9471 var(--field); }
+  #things:empty, #news:empty { display: none; }
+  h2 { margin: .25rem 0 0; font: 1rem/1.5 var(--narrow); letter-spacing: .05em; text-transform: uppercase; color: var(--glow); }
+  .thing { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding-right: .5rem; }
+  .thing p { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
+  .thing small { display: block; color: #7dbebc; }
+  .thing button { min-width: 0; padding: .1rem .7rem; font-size: .875rem; }
+  button:disabled { opacity: .4; cursor: default; box-shadow: none; }
+  .pick { position: relative; }
+  #choices { display: flex; flex-wrap: wrap; justify-content: center; gap: .25rem 1.5rem; font-size: .875rem; }
+  #hud select { padding: .1rem .3rem; }
+  #choices input { accent-color: #1da980; vertical-align: -2px; }
+  [type="file"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+
+  progress { appearance: none; width: 100%; height: 1.4rem; padding: 3px; border: 1px solid #3c6a78; background: var(--field); }
+  progress::-webkit-progress-bar { background: none; }
+  progress::-webkit-progress-value { background: linear-gradient(#1da980, #16725a); }
+  progress::-moz-progress-bar { background: linear-gradient(#1da980, #16725a); }
+  /* Without a value nobody knows how long it takes. */
+  #wait { background: linear-gradient(90deg, transparent, #1da980, transparent) 0 / 40% 100% no-repeat var(--field); animation: wait 1.2s infinite ease-in-out alternate; }
+  #wait::-moz-progress-bar { background: none; }
+  @keyframes wait { to { background-position-x: 100%; } }
+  @media (prefers-reduced-motion: reduce) { #wait { background-position-x: 50%; animation: none; } }
+
+  pre { max-height: 50vh; margin: 0; overflow: auto; padding: 1rem; border: 1px solid #3c6a78; white-space: pre-wrap; text-align: left; font: .8125rem/1.5 ui-monospace, monospace; letter-spacing: 0; background: var(--field); scrollbar-color: #1a9471 var(--field); }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; visibility: hidden; }
+  canvas.ready { visibility: visible; }
+  #speed { position: fixed; top: 0; right: 0; margin: 0; padding: .2rem .6rem; font: .8rem ui-monospace, monospace; letter-spacing: 0; background: #121e1fcc; pointer-events: none; }
+  #invitation { position: fixed; inset: 0; display: grid; place-content: center; margin: 0; font: 1.75rem var(--narrow); text-transform: uppercase; text-shadow: 0 0 9px #000; background: #03090a99; cursor: pointer; }
+  [hidden] { display: none !important; }
+  /* Until index.js knows which game to show. */
+  html:not([data-game]) main { visibility: hidden; }
+</style>
+<link rel="stylesheet" href="e723af5a8654/first.css">
+<main>
+  <nav id="games" aria-label="Game"><button value="first">Starsiege: Tribes</button><button value="second">Tribes 2</button></nav>
+  <h1><span id="plain">TRIBES 2</span><img id="title" alt="TRIBES 2" hidden></h1>
+  <div id="window">
+    <p id="state" role="status">Looking for the game…</p>
+    <p id="get" hidden><a class="button" target="_blank" rel="noopener"></a><small></small></p>
+    <label id="choose" hidden>
+      <span id="drop"></span>
+      <input type="file" accept=".exe,.zip">
+      <span class="button">Choose file</span>
+    </label>
+    <progress id="progress" max="1" value="0" aria-label="Unpacked" hidden></progress>
+    <progress id="wait" aria-label="Loading" hidden></progress>
+    <p id="note" hidden><b id="need"></b> Your file stays on this computer: the page only unpacks it into the storage of your browser, which takes about <b id="room"></b>. You can remove it from this page at any time.
+      <span id="link"><a target="_blank" rel="noopener"></a><b></b></span></p>
+    <pre id="licence" tabindex="0" hidden></pre>
+    <p id="left" hidden>Your settings, recordings, maps and mods are still in this browser (<span></span>). <button class="dark">Remove those too</button></p>
+    <div class="buttons">
+      <button id="accept" hidden>I accept this licence</button>
+      <label id="mods" hidden>Mod <select></select></label>
+      <button id="play" hidden>Play</button>
+    </div>
+    <div id="choices" hidden>
+      <label><input type="checkbox" name="fullscreen"> Full screen</label>
+      <label title="Sharper on a large screen, but slower"><input type="checkbox" name="full"> Draw every pixel</label>
+      <label><input type="checkbox" name="speed"> Show the speed</label>
+      <label id="hud" title="How large the display in a match is. A larger number makes it smaller">HUD <select></select></label>
+    </div>
+    <p id="news" role="status"></p>
+    <section id="shelf" hidden>
+      <div id="things"></div>
+      <p id="bring"></p>
+      <div class="buttons">
+        <label class="pick"><input type="file" multiple accept=".rec,.vl2,.zip,.cs"><span class="button">Add files</span></label>
+        <label class="pick"><input type="file" webkitdirectory><span class="button" id="folder"></span></label>
+        <button id="settings" class="dark">Save my settings</button>
+      </div>
+    </section>
+    <div class="buttons">
+      <button id="forget" hidden>Remove the game from this browser</button>
+    </div>
+  </div>
+  <footer>An unofficial fan project, not connected to the makers or owners of the games. <a href="https://github.com/alistair-king/tribes2-rs">Source code</a>, <a href="licences.txt">licences</a></footer>
+</main>
+<p id="invitation" hidden>Click to go on playing</p>
+<p id="speed" hidden></p>
+<script type="module" src="e723af5a8654/index.js"></script>
+</html>
